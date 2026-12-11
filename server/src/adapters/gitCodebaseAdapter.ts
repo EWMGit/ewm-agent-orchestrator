@@ -6,6 +6,12 @@ import { promisify } from 'node:util';
 import ts from 'typescript';
 import { getConfig } from '../config.js';
 import { safeResolveInsideReal, validateGitRepoUrl } from '../security/guards.js';
+import {
+  COMPRESSION_NOTE,
+  compressLinesForAudit,
+  defaultCompressOptions,
+  formatRawNumberedLines,
+} from './codeCompressor.js';
 import type { GitCodebaseMissionConfig, Mission } from '../types.js';
 import {
   compileSqlMigrations,
@@ -519,6 +525,8 @@ export class GitCodebaseAdapter implements SourceAdapter {
   public async buildContextPack(mission: Mission, unit: DiscoveredWorkUnit): Promise<ContextPack> {
     const cfg = mission.config_json as GitCodebaseMissionConfig;
     const maxChars = cfg.max_pack_chars ?? 26_000;
+    // Compressione line-number preserving (default ON): meno token di prefill a parita di codice
+    const compressCode = cfg.compress_code !== false;
     const workspaceRoot = this.getWorkspaceRoot(mission);
     const schema = await this.getCompiledSqlSchema(mission);
 
@@ -598,11 +606,16 @@ export class GitCodebaseAdapter implements SourceAdapter {
       const chunks = chunkTypeScriptFile(content, relPath, 320);
       const remaining = maxChars - currentChars;
       const firstChunk = chunks[0];
-      const totalLines = content.split(/\r?\n/).length;
+      const allLines = content.split(/\r?\n/);
+      const totalLines = allLines.length;
+      const chunkLines = allLines.slice(firstChunk.startLine - 1, firstChunk.endLine);
+      const chunkText = compressCode
+        ? compressLinesForAudit(chunkLines, firstChunk.startLine, defaultCompressOptions(relPath)).text
+        : formatRawNumberedLines(chunkLines, firstChunk.startLine);
 
       let block = `## FILE: ${relPath} (totale ${totalLines} righe, mostrato L${firstChunk.startLine}-L${firstChunk.endLine}${
         chunks.length > 1 ? ` — usa tool read_lines per leggere il resto` : ''
-      })\n\`\`\`\n${firstChunk.text}\n\`\`\``;
+      })\n\`\`\`\n${chunkText}\n\`\`\``;
 
       if (block.length > remaining) {
         block = `${block.slice(0, Math.max(800, remaining - 80))}\n... [troncato per budget token, usa read_lines] ...\n\`\`\``;
@@ -617,6 +630,10 @@ export class GitCodebaseAdapter implements SourceAdapter {
       sections.unshift(
         `## SEGNALAZIONI STATICHE DETERMINISTICHE (da verificare)\n${staticHints.map((h) => `- ${h}`).join('\n')}`
       );
+    }
+
+    if (compressCode && filesIncluded.length > 0) {
+      sections.unshift(`> ${COMPRESSION_NOTE}`);
     }
 
     const finalContent = sections.join('\n\n');

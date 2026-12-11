@@ -28,6 +28,8 @@ export interface GitCodebaseMissionConfig {
   local_path?: string;
   exclude_globs?: string[];
   max_pack_chars?: number;
+  /** Compressione del codice nel Context Pack e in read_lines (default true). */
+  compress_code?: boolean;
 }
 
 export interface Mission {

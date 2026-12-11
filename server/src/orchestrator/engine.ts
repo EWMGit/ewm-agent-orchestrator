@@ -22,6 +22,7 @@ import {
   resolvePlannedTasksStrict,
   selectCandidateUnitsForPlanner,
 } from './plannerLogic.js';
+import { resolveFindingEvidence } from './findingEvidence.js';
 import { evaluateResources } from './resourceGuard.js';
 import {
   normalizeSeverity,
@@ -849,27 +850,48 @@ export class OrchestratorEngine {
       });
 
       let insertedCount = 0;
+      let droppedCount = 0;
       const insertedTitles: string[] = [];
+      const workspaceRoot = adapter.getWorkspaceRoot(mission);
       for (const f of findings) {
-        const targetRef =
-          f.target_ref ||
-          (f.file_path ? `${f.file_path}${f.line_start ? `:${f.line_start}` : ''}` : unit.unit_key);
+        // Categoria forzata allo slug dell'agente: dedup stabile, niente categorie inventate dal modello
+        const category = agent.slug;
+        let targetRef: string;
+        let evidence: Record<string, unknown>;
+
+        if (f.file_path) {
+          // Snippet ricavato dalle righe REALI del file: il modello non deve ricopiarlo (meno token
+          // generati) e i finding su file/righe inesistenti vengono scartati deterministicamente.
+          const resolved = await resolveFindingEvidence(workspaceRoot, f);
+          if (!resolved.ok) {
+            droppedCount++;
+            metrics.logs.push({
+              ts: new Date().toISOString(),
+              level: 'warn',
+              msg: `Finding scartato (${resolved.reason}): ${f.title.slice(0, 120)}`,
+            });
+            continue;
+          }
+          targetRef = resolved.targetRef;
+          evidence = {
+            kind: 'code',
+            file_path: resolved.filePath,
+            line_start: resolved.lineStart,
+            line_end: resolved.lineEnd,
+            symbol: f.symbol,
+            snippet: resolved.snippet,
+          };
+        } else {
+          targetRef = f.target_ref || unit.unit_key;
+          evidence = { kind: 'generic', target_ref: targetRef, snippet: f.snippet };
+        }
+
         const fingerprint = computeFindingFingerprint({
-          category: f.category || agent.slug,
+          category,
           targetRef,
           symbol: f.symbol,
           title: f.title,
         });
-        const evidence = f.file_path
-          ? {
-              kind: 'code',
-              file_path: f.file_path,
-              line_start: f.line_start,
-              line_end: f.line_end,
-              symbol: f.symbol,
-              snippet: f.snippet,
-            }
-          : { kind: 'generic', target_ref: targetRef, snippet: f.snippet };
 
         const upsert = await db.query<{ id: string; inserted: boolean }>(
           `
@@ -891,14 +913,14 @@ export class OrchestratorEngine {
             agent.id,
             unit.id,
             fingerprint,
-            f.category || agent.slug,
+            category,
             normalizeSeverity(f.severity),
             Math.round(f.confidence),
             f.title.slice(0, 240),
             f.description,
             targetRef.slice(0, 300),
             JSON.stringify(evidence),
-            f.suggested_fix ?? null,
+            null, // suggested_fix: proposto dal Verificatore solo per i finding confermati high/critical
           ]
         );
         if (upsert.rows[0]?.inserted) {
@@ -961,7 +983,7 @@ export class OrchestratorEngine {
 
       eventBus.log(
         'info',
-        `Completato ${agent.name} su "${targetLabel}": ${insertedCount} nuovi finding (${metrics.tokensPerSec} tok/s, prefill ${metrics.prefillMs}ms).`
+        `Completato ${agent.name} su "${targetLabel}": ${insertedCount} nuovi finding${droppedCount > 0 ? `, ${droppedCount} scartati (file/righe inesistenti)` : ""} (${metrics.tokensPerSec} tok/s, prefill ${metrics.prefillMs}ms).`
       );
       eventBus.emitEvent('run_update', { runId, status: 'completed' });
     } catch (err) {
@@ -1081,6 +1103,7 @@ export class OrchestratorEngine {
               verifier_notes = $2,
               severity = COALESCE($3, severity),
               confidence = COALESCE($4, confidence),
+              suggested_fix = COALESCE($6, suggested_fix),
               updated_at = NOW()
           WHERE id = $5
           `,
@@ -1090,6 +1113,9 @@ export class OrchestratorEngine {
             v.severity ? normalizeSeverity(v.severity) : null,
             v.confidence != null ? Math.round(v.confidence) : null,
             v.finding_id,
+            v.verdict === 'verified' && v.suggested_fix?.trim()
+              ? v.suggested_fix.trim().slice(0, 800)
+              : null,
           ]
         );
         eventBus.emitEvent('finding_verified', { id: v.finding_id, verdict: v.verdict });

@@ -6,6 +6,7 @@ import type { Agent, Finding, ResourceSnapshot, Severity } from '../types.js';
 import type { ContextPack } from '../adapters/types.js';
 
 const rawFindingSchema = z.object({
+  // category viene ignorata dall'engine (forzata allo slug dell'agente): resta per compatibilita
   category: z.string().default('general'),
   severity: z.enum(['critical', 'high', 'medium', 'low', 'info']).default('medium'),
   confidence: z.coerce.number().min(0).max(100).default(70),
@@ -16,9 +17,43 @@ const rawFindingSchema = z.object({
   line_start: z.coerce.number().int().positive().optional(),
   line_end: z.coerce.number().int().positive().optional(),
   symbol: z.string().optional(),
+  // snippet e suggested_fix non vengono piu richiesti al modello (lo snippet lo ricava il server
+  // dalle righe reali, il fix lo propone il Verificatore solo per i finding confermati high/critical)
   snippet: z.string().optional(),
   suggested_fix: z.string().optional(),
 });
+
+/** Massimo finding per run: meno token generati (la parte piu lenta su CPU) e meno rumore. */
+export const MAX_FINDINGS_PER_RUN = 5;
+
+/**
+ * JSON Schema passato a Ollama in `format` (structured outputs) sull'ultimo turno degli specialisti:
+ * vincola la generazione allo schema minimo, evita testo extra e JSON invalidi.
+ */
+export const SPECIALIST_OUTPUT_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    findings: {
+      type: 'array',
+      maxItems: MAX_FINDINGS_PER_RUN,
+      items: {
+        type: 'object',
+        properties: {
+          severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'info'] },
+          confidence: { type: 'integer', minimum: 0, maximum: 100 },
+          title: { type: 'string', maxLength: 120 },
+          file_path: { type: 'string' },
+          line_start: { type: 'integer', minimum: 1 },
+          line_end: { type: 'integer', minimum: 1 },
+          symbol: { type: 'string' },
+          description: { type: 'string', maxLength: 400 },
+        },
+        required: ['severity', 'confidence', 'title', 'file_path', 'line_start', 'line_end', 'description'],
+      },
+    },
+  },
+  required: ['findings'],
+};
 
 const specialistResponseSchema = z.object({
   findings: z.array(rawFindingSchema).default([]),
@@ -30,6 +65,7 @@ const verdictItemSchema = z.object({
   severity: z.enum(['critical', 'high', 'medium', 'low', 'info']).optional(),
   confidence: z.coerce.number().min(0).max(100).optional(),
   notes: z.string().default(''),
+  suggested_fix: z.string().max(800).optional(),
 });
 
 const verifierResponseSchema = z.object({
@@ -107,8 +143,11 @@ async function runBoundedToolLoop(params: {
   messages: OllamaMessage[];
   resources: ResourceSnapshot;
   toolCtx: ToolExecutionContext;
+  /** Formato imposto sull'ultimo turno: 'json' oppure un JSON Schema (structured outputs). */
+  finalFormat?: 'json' | Record<string, unknown>;
 }): Promise<{ finalContent: string; metrics: AgentExecutionMetrics }> {
   const { agent, model, messages, resources, toolCtx } = params;
+  const finalFormat = params.finalFormat ?? 'json';
   const tools = toolRegistry.getDefinitionsFor(agent.allowed_tools);
   const logs: AgentExecutionMetrics['logs'] = [];
 
@@ -132,7 +171,7 @@ async function runBoundedToolLoop(params: {
       messages,
       tools: allowTools ? tools : undefined,
       think: useThink,
-      format: isLastTurn ? 'json' : undefined,
+      format: isLastTurn ? finalFormat : undefined,
       numCtx: resources.numCtx,
       numThread: resources.activeThreads,
       numPredict: agent.max_output_tokens,
@@ -420,22 +459,19 @@ ${briefBlock}${alreadyKnownBlock}
 ${pack.content}
 </code_context>
 
-Restituisci ESCLUSIVAMENTE un oggetto JSON valido con questa struttura (se non trovi problemi reali, restituisci {"findings": []}):
+Restituisci ESCLUSIVAMENTE un oggetto JSON valido (se non trovi problemi reali: {"findings": []}).
+Massimo ${MAX_FINDINGS_PER_RUN} finding, solo i piu gravi e dimostrabili. Sii conciso: lo snippet di codice lo estrae il sistema dalle righe indicate, NON ricopiarlo.
 {
   "findings": [
     {
-      "category": "${agent.slug}",
       "severity": "critical|high|medium|low|info",
       "confidence": 0-100,
-      "title": "Titolo conciso del problema",
-      "description": "Spiegazione tecnica precisa e prova concreta tratta dal codice",
-      "target_ref": "percorso/file.ts:riga_inizio-riga_fine",
-      "file_path": "percorso/file.ts",
+      "title": "Titolo conciso (max 120 caratteri)",
+      "file_path": "percorso/file.ts esattamente come nell'intestazione ## FILE",
       "line_start": 42,
       "line_end": 58,
       "symbol": "nomeFunzioneOEndpoint",
-      "snippet": "breve estratto (max 6 righe)",
-      "suggested_fix": "Come risolvere in modo concreto"
+      "description": "Prova concreta e impatto, max 2-3 frasi (max 400 caratteri)"
     }
   ]
 }`;
@@ -451,6 +487,7 @@ Restituisci ESCLUSIVAMENTE un oggetto JSON valido con questa struttura (se non t
     messages,
     resources,
     toolCtx,
+    finalFormat: SPECIALIST_OUTPUT_JSON_SCHEMA,
   });
 
   const parsedRaw = extractJsonObject(finalContent);
@@ -464,7 +501,7 @@ Restituisci ESCLUSIVAMENTE un oggetto JSON valido con questa struttura (se non t
     return { findings: [], metrics };
   }
 
-  return { findings: validated.data.findings.slice(0, 12), metrics };
+  return { findings: validated.data.findings.slice(0, MAX_FINDINGS_PER_RUN), metrics };
 }
 
 export async function runVerifierAgent(params: {
@@ -522,7 +559,8 @@ Restituisci ESCLUSIVAMENTE un JSON valido con un verdetto per OGNI finding_id:
       "verdict": "verified|rejected",
       "severity": "critical|high|medium|low|info",
       "confidence": 0-100,
-      "notes": "Motivo sintetico basato sul codice realmente letto"
+      "notes": "Motivo sintetico basato sul codice realmente letto",
+      "suggested_fix": "SOLO se verdict=verified e severity high o critical: correzione concreta in max 3 frasi, altrimenti ometti"
     }
   ]
 }`;
