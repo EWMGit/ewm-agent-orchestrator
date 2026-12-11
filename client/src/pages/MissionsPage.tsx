@@ -1,7 +1,30 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { FolderGit2, Layers, Plus, RefreshCw, Save, Sliders } from 'lucide-react';
+import { FolderGit2, Moon, Plus, RefreshCw, Sun } from 'lucide-react';
 import { api } from '../api/client';
 import type { Mission, SystemSettings, WorkUnit } from '../types';
+import { Banner, Button, Field, IconTile, PageHeader, Section, Switch, cx } from '../ui';
+
+const SETTINGS_SAVED = 'Profilo risorse giorno/notte salvato.';
+
+/** Riga "etichetta a sinistra, campo a destra" come nelle Impostazioni. */
+function SettingRow({
+  id,
+  label,
+  children,
+}: {
+  id: string;
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 px-4 py-2">
+      <label htmlFor={id} className="text-[15px] text-label">
+        {label}
+      </label>
+      <div className="w-[132px] shrink-0">{children}</div>
+    </div>
+  );
+}
 
 export function MissionsPage() {
   const [missions, setMissions] = useState<Mission[]>([]);
@@ -11,6 +34,7 @@ export function MissionsPage() {
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [messageOk, setMessageOk] = useState(true);
 
   // Form nuova missione
   const [showNewForm, setShowNewForm] = useState(false);
@@ -46,10 +70,12 @@ export function MissionsPage() {
     setMessage(null);
     try {
       const res = await api.syncMission(id);
-      setMessage(`Sync completato: commit ${res.cursor.slice(0, 8)}, ${res.unitsCount} work units.`);
+      setMessageOk(true);
+      setMessage(`Sync completato: commit ${res.cursor.slice(0, 8)}, ${res.unitsCount} work unit.`);
       await loadAll();
       if (selectedMissionId === id) await loadUnits(id);
     } catch (err) {
+      setMessageOk(false);
       setMessage(err instanceof Error ? err.message : 'Errore sync');
     } finally {
       setSyncingId(null);
@@ -106,327 +132,382 @@ export function MissionsPage() {
         min_free_ram_gb: settings.min_free_ram_gb,
       });
       setSettings(res.settings);
-      setMessage('Profilo risorse Giorno/Notte salvato.');
+      setMessageOk(true);
+      setMessage(SETTINGS_SAVED);
     } finally {
       setSavingSettings(false);
     }
   }
 
+  const selectedMission = missions.find((m) => m.id === selectedMissionId) ?? null;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-10">
+      <PageHeader
+        title="Missioni e limiti"
+        subtitle="I repository che gli agenti analizzano e quanta macchina possono usare, di giorno e di notte."
+        actions={
+          <Button
+            variant={showNewForm ? 'gray' : 'filled'}
+            tint="blue"
+            icon={showNewForm ? undefined : <Plus className="h-4 w-4" strokeWidth={2.5} />}
+            onClick={() => setShowNewForm(!showNewForm)}
+          >
+            {showNewForm ? 'Annulla' : 'Nuova missione'}
+          </Button>
+        }
+      />
+
       {message && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
+        <Banner kind={messageOk ? 'success' : 'error'} onClose={() => setMessage(null)}>
           {message}
-        </div>
+        </Banner>
       )}
 
-      {/* Sezione Missioni */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <FolderGit2 className="h-5 w-5 text-emerald-400" />
-            <h2 className="text-base font-semibold text-white">Missioni Attive</h2>
-          </div>
-          <button
-            onClick={() => setShowNewForm(!showNewForm)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" /> Nuova Missione Repo
-          </button>
-        </div>
-
-        {showNewForm && (
-          <form
-            onSubmit={handleCreateMission}
-            className="grid grid-cols-1 sm:grid-cols-4 gap-3 rounded-lg border border-slate-800 bg-slate-950 p-4"
-          >
-            <input
-              required
-              placeholder="Nome (es. Audit sito-ewm)"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
-            />
-            <input
-              required
-              placeholder="https://github.com/EWMGit/sito-ewm.git"
-              value={newRepo}
-              onChange={(e) => setNewRepo(e.target.value)}
-              className="sm:col-span-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
-            />
-            <div className="flex gap-2">
-              <input
-                placeholder="Branch"
-                value={newBranch}
-                onChange={(e) => setNewBranch(e.target.value)}
-                className="w-24 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-              />
-              <button
-                type="submit"
-                className="flex-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white cursor-pointer"
-              >
-                Crea
-              </button>
+      {showNewForm && (
+        <Section title="Nuova missione" footer="Gli agenti predefiniti vengono creati in automatico.">
+          <form onSubmit={handleCreateMission}>
+            <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-[1fr_2fr_140px]">
+              <Field label="Nome" htmlFor="new-mission-name">
+                <input
+                  id="new-mission-name"
+                  required
+                  placeholder="Audit sito-ewm"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="field"
+                />
+              </Field>
+              <Field label="Repository" htmlFor="new-mission-repo">
+                <input
+                  id="new-mission-repo"
+                  required
+                  placeholder="https://github.com/EWMGit/sito-ewm.git"
+                  value={newRepo}
+                  onChange={(e) => setNewRepo(e.target.value)}
+                  className="field"
+                />
+              </Field>
+              <Field label="Branch" htmlFor="new-mission-branch">
+                <input
+                  id="new-mission-branch"
+                  placeholder="main"
+                  value={newBranch}
+                  onChange={(e) => setNewBranch(e.target.value)}
+                  className="field"
+                />
+              </Field>
             </div>
-            <label className="sm:col-span-4 inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
+            <div className="flex items-center gap-4 px-4 py-3 shadow-[inset_0_0.5px_0_var(--separator)]">
+              <div className="min-w-0 flex-1">
+                <div className="text-[15px] text-label">Attiva subito l’AI Orchestrator</div>
+                <div className="text-[13px] text-label-2">
+                  Se spento, la missione parte con la scansione deterministica. Puoi attivarlo dopo da Subagenti.
+                </div>
+              </div>
+              <Switch
+                label="Attiva subito l’AI Orchestrator"
                 checked={newEnableOrchestrator}
-                onChange={(e) => setNewEnableOrchestrator(e.target.checked)}
+                onChange={setNewEnableOrchestrator}
+                tint="purple"
               />
-              Attiva subito l&apos;AI Orchestrator (Planner automatico) per questa missione (altrimenti parte in modalita sweep deterministico e puoi attivarlo da Subagenti)
-            </label>
+            </div>
+            <div className="flex justify-end px-4 py-3 shadow-[inset_0_0.5px_0_var(--separator)]">
+              <Button type="submit" variant="filled" tint="blue">
+                Crea missione
+              </Button>
+            </div>
           </form>
-        )}
+        </Section>
+      )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {missions.map((m) => (
+      {/* Missioni */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {missions.map((m) => {
+          const selected = selectedMissionId === m.id;
+          return (
             <div
               key={m.id}
               onClick={() => setSelectedMissionId(m.id)}
-              className={`rounded-xl border p-4 cursor-pointer transition ${
-                selectedMissionId === m.id
-                  ? 'border-emerald-500/60 bg-emerald-500/5'
-                  : 'border-slate-800 bg-slate-950/50 hover:border-slate-700'
-              }`}
+              className={cx(
+                'group-inset cursor-pointer p-4 transition-shadow',
+                selected && '!shadow-[0_0_0_2px_var(--blue)]'
+              )}
             >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-white">{m.name}</h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {m.config_json.repo_url || m.config_json.local_path} ({m.config_json.branch ?? 'main'})
+              <div className="flex items-start gap-3">
+                <IconTile tint={m.enabled ? 'teal' : 'gray'} size={40}>
+                  <FolderGit2 className="h-[22px] w-[22px]" strokeWidth={2} />
+                </IconTile>
+                <div className="min-w-0 flex-1">
+                  <h3 className="truncate text-[16px] font-semibold tracking-[-0.01em] text-label">{m.name}</h3>
+                  <p className="truncate text-[13px] text-label-2">
+                    {m.config_json.repo_url || m.config_json.local_path}, branch {m.config_json.branch ?? 'main'}
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleSync(m.id);
-                    }}
-                    disabled={syncingId === m.id}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200 cursor-pointer"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${syncingId === m.id ? 'animate-spin' : ''}`} />
-                    Sync
-                  </button>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleToggleMission(m);
-                    }}
-                    className={`rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer ${
-                      m.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {m.enabled ? 'Attiva' : 'Disattiva'}
-                  </button>
+                <div onClick={(e) => e.stopPropagation()}>
+                  <Switch
+                    label={m.enabled ? 'Disattiva missione' : 'Attiva missione'}
+                    checked={m.enabled}
+                    onChange={() => void handleToggleMission(m)}
+                  />
                 </div>
               </div>
-              <div className="mt-3 flex flex-wrap gap-3 text-[11px] text-slate-400 font-mono">
-                <span>adapter: {m.adapter_type}</span>
-                <span>agenti: {m.agents_count ?? 0}</span>
-                <span>work units: {m.units_count ?? 0}</span>
-                <span>cursor: {m.last_cursor ? m.last_cursor.slice(0, 8) : 'mai'}</span>
+
+              <div className="mt-4 grid grid-cols-3 gap-2">
+                {[
+                  { label: 'Agenti', value: m.agents_count ?? 0 },
+                  { label: 'Work unit', value: m.units_count ?? 0 },
+                  { label: 'Finding aperti', value: m.open_findings_count ?? 0 },
+                ].map((s) => (
+                  <div key={s.label} className="rounded-[10px] bg-tertiary px-3 py-2">
+                    <div className="text-[20px] leading-tight font-semibold text-label tabular">{s.value}</div>
+                    <div className="text-[12px] text-label-2">{s.label}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <span className="text-[12px] text-label-2">
+                  {m.last_cursor ? (
+                    <>
+                      Ultimo commit <code className="text-label">{m.last_cursor.slice(0, 8)}</code>
+                    </>
+                  ) : (
+                    'Mai sincronizzata'
+                  )}
+                </span>
+                <Button
+                  variant="tinted"
+                  tint="blue"
+                  size="sm"
+                  disabled={syncingId === m.id}
+                  icon={<RefreshCw className={cx('h-3.5 w-3.5', syncingId === m.id && 'animate-spin')} />}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleSync(m.id);
+                  }}
+                >
+                  {syncingId === m.id ? 'Sync in corso' : 'Sync'}
+                </Button>
               </div>
             </div>
-          ))}
-        </div>
-
-        {/* Copertura Work Units della missione selezionata */}
-        {units.length > 0 && (
-          <div className="pt-2">
-            <div className="flex items-center gap-2 text-xs font-medium text-slate-300 mb-2">
-              <Layers className="h-4 w-4 text-cyan-400" />
-              Work Units scoperte ({units.length})
-            </div>
-            <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-800">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-950 text-slate-400 sticky top-0">
-                  <tr>
-                    <th className="px-3 py-2">Tipo</th>
-                    <th className="px-3 py-2">Unità</th>
-                    <th className="px-3 py-2 text-right">Stadio Ciclo</th>
-                    <th className="px-3 py-2 text-right">Hash</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60">
-                  {units.map((u) => (
-                    <tr key={u.id} className="hover:bg-slate-800/30">
-                      <td className="px-3 py-1.5 font-mono text-[10px] text-cyan-300">{u.unit_type}</td>
-                      <td className="px-3 py-1.5 text-slate-200">{u.title}</td>
-                      <td className="px-3 py-1.5 text-right font-mono text-emerald-300">
-                        {u.last_agent_order}/4
-                      </td>
-                      <td className="px-3 py-1.5 text-right font-mono text-slate-500">
-                        {u.content_hash.slice(0, 8)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+          );
+        })}
       </div>
 
-      {/* Pannello Cap Risorse & Fasce Giorno/Notte */}
+      {/* Work unit della missione selezionata */}
+      {units.length > 0 && (
+        <Section title={`Work unit di ${selectedMission?.name ?? 'missione'} (${units.length})`}>
+          <div className="scroll-soft max-h-72 overflow-y-auto">
+            <table className="w-full text-left text-[13px]">
+              <thead className="sticky top-0 bg-elevated text-[12px] text-label-2">
+                <tr className="shadow-[inset_0_-0.5px_0_var(--separator)]">
+                  <th className="px-4 py-2.5 font-medium">Unità</th>
+                  <th className="px-3 py-2.5 font-medium">Tipo</th>
+                  <th className="px-3 py-2.5 font-medium">Avanzamento ciclo</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Hash</th>
+                </tr>
+              </thead>
+              <tbody className="rows">
+                {units.map((u) => (
+                  <tr key={u.id} className="hover:bg-fill/40">
+                    <td className="px-4 py-2 text-label">{u.title}</td>
+                    <td className="px-3 py-2 text-label-2">{u.unit_type}</td>
+                    <td className="px-3 py-2">
+                      <div className="flex items-center gap-2">
+                        <div className="flex gap-[3px]" aria-label={`${u.last_agent_order} di 4`}>
+                          {[1, 2, 3, 4].map((step) => (
+                            <span
+                              key={step}
+                              className="h-1.5 w-4 rounded-full"
+                              style={{ background: step <= u.last_agent_order ? 'var(--green)' : 'var(--fill-strong)' }}
+                            />
+                          ))}
+                        </div>
+                        <span className="text-[12px] text-label-2 tabular">{u.last_agent_order}/4</span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-2 text-right text-label-3 tabular">
+                      <code>{u.content_hash.slice(0, 8)}</code>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+      )}
+
+      {/* Limiti di risorse */}
       {settings && (
-        <form
-          onSubmit={handleSaveSettings}
-          className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-4"
-        >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Sliders className="h-5 w-5 text-cyan-400" />
-              <h2 className="text-base font-semibold text-white">
-                Cap Risorse & Fasce Orarie (i7-7700 / 62 GB RAM)
-              </h2>
+        <form onSubmit={handleSaveSettings} className="space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-[22px] font-bold tracking-[-0.02em] text-label">Limiti di risorse</h2>
+              <p className="mt-0.5 text-[14px] text-label-2">Server i7-7700 con 62 GB di RAM.</p>
             </div>
-            <button
-              type="submit"
-              disabled={savingSettings}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
-            >
-              <Save className="h-3.5 w-3.5" />
-              {savingSettings ? 'Salvataggio...' : 'Salva Profilo'}
-            </button>
+            <Button type="submit" variant="filled" tint="blue" disabled={savingSettings}>
+              {savingSettings ? 'Salvataggio…' : 'Salva profilo'}
+            </Button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div>
-              <label className="block text-slate-400 mb-1">Inizio Giorno (ora 0-23)</label>
-              <input
-                type="number"
-                min={0}
-                max={23}
-                value={settings.day_start_hour}
-                onChange={(e) => setSettings({ ...settings, day_start_hour: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white"
-              />
+          <Section title="Generale">
+            <div className="rows-inset">
+              <SettingRow id="set-day-start" label="Inizio del giorno (ora)">
+                <input
+                  id="set-day-start"
+                  type="number"
+                  min={0}
+                  max={23}
+                  value={settings.day_start_hour}
+                  onChange={(e) => setSettings({ ...settings, day_start_hour: Number(e.target.value) })}
+                  className="field text-right tabular"
+                />
+              </SettingRow>
+              <SettingRow id="set-day-end" label="Fine del giorno (ora)">
+                <input
+                  id="set-day-end"
+                  type="number"
+                  min={0}
+                  max={23}
+                  value={settings.day_end_hour}
+                  onChange={(e) => setSettings({ ...settings, day_end_hour: Number(e.target.value) })}
+                  className="field text-right tabular"
+                />
+              </SettingRow>
+              <SettingRow id="set-ctx" label="Finestra di contesto (num_ctx)">
+                <input
+                  id="set-ctx"
+                  type="number"
+                  min={4096}
+                  max={65536}
+                  step={2048}
+                  value={settings.num_ctx}
+                  onChange={(e) => setSettings({ ...settings, num_ctx: Number(e.target.value) })}
+                  className="field text-right tabular"
+                />
+              </SettingRow>
+              <SettingRow id="set-ram" label="RAM libera minima (GB)">
+                <input
+                  id="set-ram"
+                  type="number"
+                  min={4}
+                  max={50}
+                  step={1}
+                  value={settings.min_free_ram_gb}
+                  onChange={(e) => setSettings({ ...settings, min_free_ram_gb: Number(e.target.value) })}
+                  className="field text-right tabular"
+                />
+              </SettingRow>
             </div>
-            <div>
-              <label className="block text-slate-400 mb-1">Fine Giorno (ora 0-23)</label>
-              <input
-                type="number"
-                min={0}
-                max={23}
-                value={settings.day_end_hour}
-                onChange={(e) => setSettings({ ...settings, day_end_hour: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-400 mb-1">Context Window (num_ctx)</label>
-              <input
-                type="number"
-                min={4096}
-                max={65536}
-                step={2048}
-                value={settings.num_ctx}
-                onChange={(e) => setSettings({ ...settings, num_ctx: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-400 mb-1">RAM Minima Libera Host (GB)</label>
-              <input
-                type="number"
-                min={4}
-                max={50}
-                step={1}
-                value={settings.min_free_ram_gb}
-                onChange={(e) => setSettings({ ...settings, min_free_ram_gb: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white"
-              />
-            </div>
+          </Section>
 
-            <div>
-              <label className="block text-slate-400 mb-1">Modello Giorno</label>
-              <input
-                value={settings.day_model}
-                onChange={(e) => setSettings({ ...settings, day_model: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-400 mb-1">Thread CPU Giorno</label>
-              <input
-                type="number"
-                min={1}
-                max={8}
-                value={settings.day_threads}
-                onChange={(e) => setSettings({ ...settings, day_threads: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-400 mb-1">Cooldown Giorno (sec)</label>
-              <input
-                type="number"
-                min={0}
-                max={3600}
-                value={settings.day_cooldown_sec}
-                onChange={(e) => setSettings({ ...settings, day_cooldown_sec: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-400 mb-1">Soglia Max Load Giorno</label>
-              <input
-                type="number"
-                step={0.5}
-                min={0.5}
-                max={16}
-                value={settings.day_max_load}
-                onChange={(e) => setSettings({ ...settings, day_max_load: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white"
-              />
-            </div>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <Section
+              title={
+                <span className="inline-flex items-center gap-1.5">
+                  <Sun className="h-3.5 w-3.5" style={{ color: 'var(--orange)' }} /> Giorno
+                </span>
+              }
+            >
+              <div className="rows-inset">
+                <SettingRow id="set-day-model" label="Modello">
+                  <input
+                    id="set-day-model"
+                    value={settings.day_model}
+                    onChange={(e) => setSettings({ ...settings, day_model: e.target.value })}
+                    className="field text-right"
+                  />
+                </SettingRow>
+                <SettingRow id="set-day-threads" label="Thread CPU">
+                  <input
+                    id="set-day-threads"
+                    type="number"
+                    min={1}
+                    max={8}
+                    value={settings.day_threads}
+                    onChange={(e) => setSettings({ ...settings, day_threads: Number(e.target.value) })}
+                    className="field text-right tabular"
+                  />
+                </SettingRow>
+                <SettingRow id="set-day-cooldown" label="Pausa tra run (s)">
+                  <input
+                    id="set-day-cooldown"
+                    type="number"
+                    min={0}
+                    max={3600}
+                    value={settings.day_cooldown_sec}
+                    onChange={(e) => setSettings({ ...settings, day_cooldown_sec: Number(e.target.value) })}
+                    className="field text-right tabular"
+                  />
+                </SettingRow>
+                <SettingRow id="set-day-load" label="Carico massimo">
+                  <input
+                    id="set-day-load"
+                    type="number"
+                    step={0.5}
+                    min={0.5}
+                    max={16}
+                    value={settings.day_max_load}
+                    onChange={(e) => setSettings({ ...settings, day_max_load: Number(e.target.value) })}
+                    className="field text-right tabular"
+                  />
+                </SettingRow>
+              </div>
+            </Section>
 
-            <div>
-              <label className="block text-slate-400 mb-1">Modello Notte</label>
-              <input
-                value={settings.night_model}
-                onChange={(e) => setSettings({ ...settings, night_model: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-400 mb-1">Thread CPU Notte</label>
-              <input
-                type="number"
-                min={1}
-                max={8}
-                value={settings.night_threads}
-                onChange={(e) => setSettings({ ...settings, night_threads: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-400 mb-1">Cooldown Notte (sec)</label>
-              <input
-                type="number"
-                min={0}
-                max={3600}
-                value={settings.night_cooldown_sec}
-                onChange={(e) =>
-                  setSettings({ ...settings, night_cooldown_sec: Number(e.target.value) })
-                }
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-400 mb-1">Soglia Max Load Notte</label>
-              <input
-                type="number"
-                step={0.5}
-                min={0.5}
-                max={16}
-                value={settings.night_max_load}
-                onChange={(e) => setSettings({ ...settings, night_max_load: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white"
-              />
-            </div>
+            <Section
+              title={
+                <span className="inline-flex items-center gap-1.5">
+                  <Moon className="h-3.5 w-3.5" style={{ color: 'var(--indigo)' }} /> Notte
+                </span>
+              }
+            >
+              <div className="rows-inset">
+                <SettingRow id="set-night-model" label="Modello">
+                  <input
+                    id="set-night-model"
+                    value={settings.night_model}
+                    onChange={(e) => setSettings({ ...settings, night_model: e.target.value })}
+                    className="field text-right"
+                  />
+                </SettingRow>
+                <SettingRow id="set-night-threads" label="Thread CPU">
+                  <input
+                    id="set-night-threads"
+                    type="number"
+                    min={1}
+                    max={8}
+                    value={settings.night_threads}
+                    onChange={(e) => setSettings({ ...settings, night_threads: Number(e.target.value) })}
+                    className="field text-right tabular"
+                  />
+                </SettingRow>
+                <SettingRow id="set-night-cooldown" label="Pausa tra run (s)">
+                  <input
+                    id="set-night-cooldown"
+                    type="number"
+                    min={0}
+                    max={3600}
+                    value={settings.night_cooldown_sec}
+                    onChange={(e) => setSettings({ ...settings, night_cooldown_sec: Number(e.target.value) })}
+                    className="field text-right tabular"
+                  />
+                </SettingRow>
+                <SettingRow id="set-night-load" label="Carico massimo">
+                  <input
+                    id="set-night-load"
+                    type="number"
+                    step={0.5}
+                    min={0.5}
+                    max={16}
+                    value={settings.night_max_load}
+                    onChange={(e) => setSettings({ ...settings, night_max_load: Number(e.target.value) })}
+                    className="field text-right tabular"
+                  />
+                </SettingRow>
+              </div>
+            </Section>
           </div>
         </form>
       )}
