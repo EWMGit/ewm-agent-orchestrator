@@ -1,0 +1,126 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { getPool } from '../db/pool.js';
+
+export const findingsRouter = Router();
+
+findingsRouter.get('/', async (req, res) => {
+  const db = getPool();
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+
+  const addFilter = (sql: string, val: unknown) => {
+    params.push(val);
+    conditions.push(sql.replace('?', `$${params.length}`));
+  };
+
+  if (typeof req.query.mission_id === 'string' && req.query.mission_id) {
+    addFilter('f.mission_id = ?', req.query.mission_id);
+  }
+  if (typeof req.query.verifier_status === 'string' && req.query.verifier_status !== 'all') {
+    addFilter('f.verifier_status = ?', req.query.verifier_status);
+  }
+  if (typeof req.query.triage_status === 'string' && req.query.triage_status !== 'all') {
+    addFilter('f.triage_status = ?', req.query.triage_status);
+  }
+  if (typeof req.query.severity === 'string' && req.query.severity !== 'all') {
+    addFilter('f.severity = ?', req.query.severity);
+  }
+  if (typeof req.query.category === 'string' && req.query.category !== 'all') {
+    addFilter('f.category = ?', req.query.category);
+  }
+  if (typeof req.query.q === 'string' && req.query.q.trim()) {
+    addFilter('(f.title ILIKE ? OR f.description ILIKE ? OR f.target_ref ILIKE ?)', `%${req.query.q.trim()}%`);
+    // Fix: il placeholder singolo sopra va ripetuto con lo stesso indice
+    const idx = params.length;
+    conditions[conditions.length - 1] = `(f.title ILIKE $${idx} OR f.description ILIKE $${idx} OR f.target_ref ILIKE $${idx})`;
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 100) || 100));
+
+  const [rowsRes, statsRes] = await Promise.all([
+    db.query(
+      `
+      SELECT f.*, a.name AS agent_name, m.name AS mission_name
+      FROM findings f
+      LEFT JOIN agents a ON a.id = f.agent_id
+      LEFT JOIN missions m ON m.id = f.mission_id
+      ${where}
+      ORDER BY
+        CASE f.severity
+          WHEN 'critical' THEN 1
+          WHEN 'high' THEN 2
+          WHEN 'medium' THEN 3
+          WHEN 'low' THEN 4
+          ELSE 5
+        END,
+        f.last_seen_at DESC
+      LIMIT ${limit}
+      `,
+      params
+    ),
+    db.query(
+      `
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE verifier_status = 'verified')::int AS verified,
+        COUNT(*) FILTER (WHERE verifier_status = 'pending')::int AS pending,
+        COUNT(*) FILTER (WHERE verifier_status = 'rejected')::int AS rejected,
+        COUNT(*) FILTER (WHERE verifier_status = 'verified' AND severity = 'critical' AND triage_status IN ('new', 'confirmed'))::int AS open_critical,
+        COUNT(*) FILTER (WHERE verifier_status = 'verified' AND severity = 'high' AND triage_status IN ('new', 'confirmed'))::int AS open_high,
+        COUNT(*) FILTER (WHERE triage_status = 'confirmed')::int AS confirmed,
+        COUNT(*) FILTER (WHERE triage_status = 'false_positive')::int AS false_positive,
+        COUNT(*) FILTER (WHERE triage_status = 'resolved')::int AS resolved
+      FROM findings
+      `
+    ),
+  ]);
+
+  res.json({
+    findings: rowsRes.rows,
+    stats: statsRes.rows[0],
+  });
+});
+
+const triageSchema = z.object({
+  triage_status: z.enum(['new', 'confirmed', 'false_positive', 'resolved', 'ignored']),
+  verifier_notes: z.string().max(1500).optional(),
+});
+
+findingsRouter.patch('/:id/triage', async (req, res) => {
+  const parsed = triageSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Stato triage non valido' });
+    return;
+  }
+
+  const db = getPool();
+  const result = await db.query(
+    `
+    UPDATE findings
+    SET triage_status = $1,
+        verifier_notes = COALESCE($2, verifier_notes),
+        updated_at = NOW()
+    WHERE id = $3
+    RETURNING *
+    `,
+    [parsed.data.triage_status, parsed.data.verifier_notes ?? null, req.params.id]
+  );
+
+  if (result.rows.length === 0) {
+    res.status(404).json({ error: 'Finding non trovato' });
+    return;
+  }
+  res.json({ finding: result.rows[0] });
+});
+
+findingsRouter.delete('/:id', async (req, res) => {
+  const db = getPool();
+  const result = await db.query('DELETE FROM findings WHERE id = $1 RETURNING id', [req.params.id]);
+  if (result.rows.length === 0) {
+    res.status(404).json({ error: 'Finding non trovato' });
+    return;
+  }
+  res.json({ ok: true });
+});

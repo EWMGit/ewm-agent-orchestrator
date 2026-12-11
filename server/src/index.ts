@@ -1,0 +1,111 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import express from 'express';
+import helmet from 'helmet';
+import { requireAuth } from './auth/session.js';
+import { getConfig } from './config.js';
+import { closePool, getPool, runMigrationsAndSeed } from './db/pool.js';
+import { orchestratorEngine } from './orchestrator/engine.js';
+import { agentsRouter } from './routes/agents.js';
+import { authRouter } from './routes/auth.js';
+import { controlRouter } from './routes/control.js';
+import { findingsRouter } from './routes/findings.js';
+import { missionsRouter } from './routes/missions.js';
+import { runsRouter } from './routes/runs.js';
+import { registerCodebaseTools } from './tools/codebaseTools.js';
+
+async function bootstrap(): Promise<void> {
+  const cfg = getConfig();
+
+  // 1. Database migrations & default seed
+  await runMigrationsAndSeed();
+
+  // 2. Registra i plugin tool read-only
+  registerCodebaseTools();
+
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+    })
+  );
+  app.use(
+    cors({
+      origin: cfg.NODE_ENV === 'development' ? 'http://localhost:5173' : true,
+      credentials: true,
+    })
+  );
+  app.use(express.json({ limit: '2mb' }));
+  app.use(cookieParser());
+
+  // Healthcheck pubblico per Coolify / Docker
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await getPool().query('SELECT 1');
+      res.json({ ok: true, ts: new Date().toISOString() });
+    } catch {
+      res.status(503).json({ ok: false });
+    }
+  });
+
+  // Auth routes
+  app.use('/api/auth', authRouter);
+
+  // Protected API routes
+  app.use('/api/control', requireAuth, controlRouter);
+  app.use('/api/missions', requireAuth, missionsRouter);
+  app.use('/api/agents', requireAuth, agentsRouter);
+  app.use('/api/findings', requireAuth, findingsRouter);
+  app.use('/api/runs', requireAuth, runsRouter);
+
+  // Serve built React SPA in production
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const clientDist = path.resolve(__dirname, '../../client/dist');
+  if (fs.existsSync(clientDist)) {
+    app.use(express.static(clientDist));
+    app.get(/^\/(?!api\/).*/, (_req, res) => {
+      res.sendFile(path.join(clientDist, 'index.html'));
+    });
+  }
+
+  // Error handler
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      console.error('[http] Unhandled error:', err);
+      res.status(500).json({ error: 'Errore interno del server' });
+    }
+  );
+
+  const server = app.listen(cfg.PORT, '0.0.0.0', () => {
+    console.log(`[server] EWM Agent Orchestrator listening on :${cfg.PORT} (${cfg.NODE_ENV})`);
+  });
+
+  // 3. Avvia il loop H24 dell'Orchestrator
+  await orchestratorEngine.start();
+
+  const shutdown = async (signal: string) => {
+    console.log(`[server] Received ${signal}, shutting down cleanly...`);
+    orchestratorEngine.stop();
+    server.close(async () => {
+      await closePool();
+      process.exit(0);
+    });
+  };
+
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+}
+
+bootstrap().catch((err) => {
+  console.error('[server] Fatal startup error:', err);
+  process.exit(1);
+});

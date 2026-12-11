@@ -1,0 +1,108 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-orchestrator}
+      POSTGRES_USER: ${POSTGRES_USER:-orchestrator}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-orchestrator_dev_pass}
+      TZ: ${TZ:-Europe/Rome}
+    volumes:
+      - orchestrator_pgdata:/var/lib/postgresql/data
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 1.0
+    cpu_shares: 512
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-orchestrator} -d ${POSTGRES_DB:-orchestrator}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - orchestrator_internal
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    environment:
+      # 1 sola inferenza alla volta e 1 solo modello in RAM: zero thrashing su i7-7700
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      # Riduce ~50% la RAM della KV cache mantenendo qualita elevata
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"
+      OLLAMA_KEEP_ALIVE: "30m"
+      OLLAMA_HOST: "0.0.0.0:11434"
+      TZ: ${TZ:-Europe/Rome}
+    volumes:
+      - orchestrator_ollama:/root/.ollama
+    # Hard cap kernel: 26 GB RAM max (footprint reale Gemma 4 26B A4B + 16k ctx q8_0 ~19-21 GB)
+    # Swap disabilitato per evitare degrado I/O su Postgres EWM
+    mem_limit: 26g
+    memswap_limit: 26g
+    # Max 4 core logici su 8 + priorita CPU bassa (256 vs default 1024 di EWM/Supabase)
+    cpus: 4.0
+    cpu_shares: 256
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    networks:
+      - orchestrator_internal
+
+  orchestrator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      TZ: ${TZ:-Europe/Rome}
+      DATABASE_URL: postgres://${POSTGRES_USER:-orchestrator}:${POSTGRES_PASSWORD:-orchestrator_dev_pass}@postgres:5432/${POSTGRES_DB:-orchestrator}
+      OLLAMA_BASE_URL: http://ollama:11434
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-gemma4:26b}
+      SESSION_SECRET: ${SESSION_SECRET}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@ecowastemanagement.it}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      WORKSPACES_DIR: /data/workspaces
+      GIT_READONLY_TOKEN: ${GIT_READONLY_TOKEN:-}
+      DEFAULT_MISSION_REPO_URL: ${DEFAULT_MISSION_REPO_URL:-https://github.com/EWMGit/piattaforma-EWM.git}
+      DEFAULT_MISSION_BRANCH: ${DEFAULT_MISSION_BRANCH:-demo}
+      START_PAUSED: ${START_PAUSED:-true}
+      GIT_POLL_INTERVAL_SECONDS: ${GIT_POLL_INTERVAL_SECONDS:-300}
+    expose:
+      - "3000"
+    volumes:
+      - orchestrator_workspaces:/data/workspaces
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 1.0
+    cpu_shares: 512
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - orchestrator_internal
+
+volumes:
+  orchestrator_pgdata:
+  orchestrator_ollama:
+  orchestrator_workspaces:
+
+networks:
+  orchestrator_internal:
+    driver: bridge

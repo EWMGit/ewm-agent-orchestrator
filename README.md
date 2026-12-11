@@ -1,0 +1,35 @@
+# EWM Agent Orchestrator
+
+Piattaforma autonoma multi-agente H24/7 (sola lettura) per analizzare codebase e progetti con modelli open source locali (**Gemma 4 26B A4B MoE** via Ollama), progettata per girare su server Hetzner (`Intel i7-7700`, 62 GB RAM, Coolify) dentro un cap rigido di risorse.
+
+## Architettura
+- **3 container isolati (`docker-compose.yml`):**
+  - `ollama` — cap **26 GB RAM** (`memswap_limit: 26g`), `cpus: 4.0`, `cpu_shares: 256`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_KV_CACHE_TYPE=q8_0`, rete interna privata.
+  - `postgres` (`pgvector:pg16`) — cap **1 GB RAM**, completamente separato dal Supabase di EWM.
+  - `orchestrator` (Node 24 TS + React/Vite) — cap **1.5 GB RAM**, unica interfaccia esposta via HTTPS Coolify (`agents.ecowastemanagement.it`).
+- **Ciclo 1 → 2 → 3 → 4 → 5:** `Sicurezza` → `Flussi` → `Costi` → `Bug` → `Verificatore` (gate anti-falsi positivi con memoria dei falsi positivi archiviati).
+- **Ottimizzazioni CPU-only (`i7-7700`):**
+  - *SQL Schema & RLS Compactor* deterministico (compila tutte le migration SQL in ordine cronologico).
+  - *Vertical Slice* per dominio + *AST Chunker* per mega-file TypeScript/React.
+  - Profilo dinamico Giorno/Notte (2 thread di giorno / 4 di notte, cooldown, soglia loadavg e pausa immediata via `AbortController`).
+
+## Deploy su Coolify (Hetzner)
+1. Crea un repository privato (es. `EWMGit/ewm-agent-orchestrator`) e fai push di questa cartella.
+2. Su Coolify → **New Resource → Docker Compose** puntato al repo.
+3. Imposta le variabili d'ambiente da `.env.example`:
+   - `SESSION_SECRET` (`openssl rand -hex 32`)
+   - `POSTGRES_PASSWORD`
+   - `ADMIN_EMAIL` e `ADMIN_PASSWORD`
+   - `GIT_READONLY_TOKEN` (GitHub Fine-Grained PAT con **solo** `Contents: Read-only` su `EWMGit/piattaforma-EWM`)
+   - `START_PAUSED=true` (consigliato al primo avvio finché non scarichi Gemma 4)
+4. Assegna il dominio HTTPS (es. `https://agents.ecowastemanagement.it`) al solo servizio **`orchestrator`** (porta `3000`). Non esporre `ollama` né `postgres`.
+5. Dopo il deploy, scarica Gemma 4 26B A4B nel container Ollama dal terminale Coolify:
+   ```bash
+   OLLAMA_C=$(docker ps --format "{{.Names}}" | grep ollama | head -n1)
+   docker exec -it "$OLLAMA_C" ollama pull gemma4:26b
+   ```
+6. Verifica che Docker abbia applicato i cap RAM/CPU sul container Ollama:
+   ```bash
+   docker inspect "$OLLAMA_C" --format 'Memory: {{.HostConfig.Memory}}, Swap: {{.HostConfig.MemorySwap}}, NanoCpus: {{.HostConfig.NanoCpus}}, CpuShares: {{.HostConfig.CpuShares}}'
+   ```
+7. Apri la Dashboard (`https://agents.ecowastemanagement.it`), fai login, verifica dalla Control Room che Ollama risulti **Online**, premi **Run 1 Step** per misurare i `tok/s` reali e poi **Riprendi H24**.
