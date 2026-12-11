@@ -162,22 +162,46 @@ export class GitCodebaseAdapter implements SourceAdapter {
   }
 
   private async runGit(args: string[], cwd?: string): Promise<string> {
-    const token = getConfig().GIT_READONLY_TOKEN;
-    const finalArgs = [...args];
+    const rawToken = getConfig().GIT_READONLY_TOKEN?.trim().replace(/^["']|["']$/g, '') ?? '';
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+    };
 
-    // Autenticazione read-only via header HTTP Git (mai salvata su disco né loggata)
-    if (token && (args[0] === 'clone' || args[0] === 'fetch')) {
-      const basic = Buffer.from(`x-access-token:${token}`).toString('base64');
-      finalArgs.unshift('-c', `http.extraHeader=Authorization: Basic ${basic}`);
+    let askpassPath: string | null = null;
+    if (rawToken && (args[0] === 'clone' || args[0] === 'fetch' || args[0] === 'ls-remote')) {
+      // Usa GIT_ASKPASS invece di -c http.extraHeader: il token non compare mai negli argomenti CLI o nei log
+      askpassPath = path.join('/tmp', `ewm-askpass-${crypto.randomBytes(8).toString('hex')}.sh`);
+      const script = [
+        '#!/bin/sh',
+        'case "$1" in',
+        '  *Username*|*username*) printf "%s\\n" "x-access-token" ;;',
+        '  *) printf "%s\\n" "$EWM_GIT_TOKEN" ;;',
+        'esac',
+        '',
+      ].join('\n');
+      await fs.writeFile(askpassPath, script, { mode: 0o700 });
+      env.GIT_ASKPASS = askpassPath;
+      env.EWM_GIT_TOKEN = rawToken;
     }
 
-    const { stdout } = await execFileAsync('git', finalArgs, {
-      cwd,
-      timeout: 120_000,
-      maxBuffer: 15 * 1024 * 1024,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-    });
-    return stdout.trim();
+    try {
+      const { stdout } = await execFileAsync('git', args, {
+        cwd,
+        timeout: 120_000,
+        maxBuffer: 15 * 1024 * 1024,
+        env,
+      });
+      return stdout.trim();
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const safeMsg = rawToken ? rawMsg.split(rawToken).join('[REDACTED]') : rawMsg;
+      throw new Error(safeMsg);
+    } finally {
+      if (askpassPath) {
+        await fs.unlink(askpassPath).catch(() => {});
+      }
+    }
   }
 
   public async sync(mission: Mission): Promise<SyncResult> {

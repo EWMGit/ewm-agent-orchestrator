@@ -296,7 +296,7 @@ export class OrchestratorEngine {
           `
           SELECT * FROM findings
           WHERE mission_id = $1 AND verifier_status = 'pending'
-          ORDER BY created_at ASC
+          ORDER BY first_seen_at ASC
           LIMIT 6
           `,
           [mission.id]
@@ -347,7 +347,7 @@ export class OrchestratorEngine {
       if (!manualJob?.agentId && unit.last_agent_order >= maxSpecialistOrder) {
         if (verifier) {
           const pendingRes = await db.query<Finding>(
-            `SELECT * FROM findings WHERE mission_id = $1 AND verifier_status = 'pending' ORDER BY created_at ASC LIMIT 6`,
+            `SELECT * FROM findings WHERE mission_id = $1 AND verifier_status = 'pending' ORDER BY first_seen_at ASC LIMIT 6`,
             [mission.id]
           );
           if (pendingRes.rows.length > 0) {
@@ -380,7 +380,7 @@ export class OrchestratorEngine {
         );
         if (Number(pendingCount.rows[0]?.count ?? 0) > 0) {
           const pendingBatch = await db.query<Finding>(
-            `SELECT * FROM findings WHERE mission_id = $1 AND verifier_status = 'pending' ORDER BY created_at ASC LIMIT 6`,
+            `SELECT * FROM findings WHERE mission_id = $1 AND verifier_status = 'pending' ORDER BY first_seen_at ASC LIMIT 6`,
             [mission.id]
           );
           const refreshed = await this.getSettings();
