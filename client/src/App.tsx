@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Activity,
   Bot,
+  Cpu,
   FolderGit2,
   LogOut,
   Pause,
@@ -17,10 +18,17 @@ import { LoginPage } from './pages/LoginPage';
 import { MissionsPage } from './pages/MissionsPage';
 import { OrchestratorPage } from './pages/OrchestratorPage';
 import type { LogEntry, OllamaHealth, OrchestratorStatus, User } from './types';
-import { IconTile, cx, stateMeta, type Tint } from './ui';
+import { Brand, Button, Capsule, stateMeta } from './ui';
 
 type Tab = 'control' | 'orchestrator' | 'findings' | 'agents' | 'missions';
 
+const navItems: Array<{ id: Tab; label: string; short: string; icon: typeof Activity }> = [
+  { id: 'control', label: 'Control Room', short: 'Controllo', icon: Activity },
+  { id: 'orchestrator', label: 'AI Orchestrator', short: 'Orchestrator', icon: Sparkles },
+  { id: 'findings', label: 'Triage finding', short: 'Finding', icon: ShieldAlert },
+  { id: 'agents', label: 'Subagenti', short: 'Agenti', icon: Bot },
+  { id: 'missions', label: 'Missioni e limiti', short: 'Missioni', icon: FolderGit2 },
+];
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -107,134 +115,86 @@ export function App() {
     return <LoginPage onLogin={(u) => setUser(u)} />;
   }
 
-  const navItems: Array<{ id: Tab; label: string; short: string; icon: typeof Activity; tint: Tint }> = [
-    { id: 'control', label: 'Control Room', short: 'Controllo', icon: Activity, tint: 'blue' },
-    { id: 'orchestrator', label: 'AI Orchestrator', short: 'Orchestrator', icon: Sparkles, tint: 'purple' },
-    { id: 'findings', label: 'Triage finding', short: 'Finding', icon: ShieldAlert, tint: 'red' },
-    { id: 'agents', label: 'Subagenti', short: 'Agenti', icon: Bot, tint: 'indigo' },
-    { id: 'missions', label: 'Missioni e limiti', short: 'Missioni', icon: FolderGit2, tint: 'teal' },
-  ];
-
   const meta = status ? stateMeta[status.state] : null;
 
   return (
-    <div className="min-h-screen md:pl-[248px]">
-      {/* Sidebar (desktop) */}
-      <aside className="material-sidebar fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-separator md:flex">
-        <div className="flex items-center gap-3 px-5 pt-6 pb-5">
-          <IconTile tint="indigo" size={34}>
-            <Bot className="h-[19px] w-[19px]" strokeWidth={2.2} />
-          </IconTile>
-          <div className="min-w-0">
-            <div className="truncate text-[15px] font-semibold tracking-[-0.01em] text-label">EWM Orchestrator</div>
-            <div className="truncate text-[12px] text-label-2">{status?.resources.activeModel ?? 'gemma4:26b'}</div>
-          </div>
-        </div>
+    <div className="workspace">
+      <a href="#main-content" className="skip-link">Vai al contenuto</a>
 
-        <nav aria-label="Sezioni" className="flex flex-col gap-0.5 px-3">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                aria-current={active ? 'page' : undefined}
-                className={cx(
-                  'flex h-9 cursor-pointer items-center gap-2.5 rounded-[8px] px-2 text-left text-[14px] transition-colors',
-                  active ? 'bg-fill-strong font-medium text-label' : 'text-label hover:bg-fill'
-                )}
-              >
-                <IconTile tint={item.tint} size={24}>
-                  <Icon className="h-[14px] w-[14px]" strokeWidth={2.3} />
-                </IconTile>
-                {item.label}
-              </button>
-            );
-          })}
+      <aside className="workspace-sidebar">
+        <div className="sidebar-brand"><Brand /></div>
+
+        <nav aria-label="Sezioni" className="sidebar-nav">
+          <div className="sidebar-nav-label">Workspace</div>
+          {navItems.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              aria-current={tab === id ? 'page' : undefined}
+              className="sidebar-link"
+            >
+              <Icon className="size-[18px] shrink-0" strokeWidth={1.8} aria-hidden />
+              {label}
+            </button>
+          ))}
         </nav>
 
-        <div className="mt-auto px-3 pb-4">
-          {status && meta && (
-            <div className="mb-3 rounded-[12px] bg-elevated/70 p-3 shadow-[var(--shadow-card)]">
-              <div className="flex items-center gap-2 text-[13px]">
-                <span
-                  className={cx('h-2 w-2 rounded-full', status.state === 'running' && 'live-dot')}
-                  style={{ background: `var(--${meta.tint})` }}
-                />
-                <span className="font-medium text-label">{meta.label}</span>
-              </div>
-              <div className="mt-0.5 truncate text-[12px] text-label-2">
-                {status.currentAgentName ?? status.currentMissionName ?? 'Loop H24'}
-              </div>
+        {status && meta && (
+          <div className="sidebar-runtime">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-label">Loop H24</span>
+              <Capsule tint={meta.tint} dot live={status.state === 'running'}>{meta.label}</Capsule>
+            </div>
+            <p className="mt-1 truncate text-[12px] text-label-2">
+              {status.currentAgentName ?? status.currentMissionName ?? status.resources.activeModel}
+            </p>
+            <Button
+              variant={status.paused ? 'filled' : 'tinted'}
+              tint={status.paused ? 'green' : 'orange'}
+              onClick={status.paused ? handleResume : handlePause}
+              title={status.paused ? 'Riprendi loop H24' : 'Ferma immediatamente inferenza e coda'}
+              className="mt-3 w-full"
+              icon={status.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
+            >
+              {status.paused ? 'Riprendi' : 'Metti in pausa'}
+            </Button>
+          </div>
+        )}
+      </aside>
+
+      <header className="workspace-topbar">
+        <div className="workspace-topbar-inner">
+          <div className="mobile-brand"><Brand /></div>
+          <div className="workspace-model">
+            <Cpu className="size-4 shrink-0 text-brand" aria-hidden />
+            <span>Modello</span>
+            <strong className="truncate text-label">{status?.resources.activeModel ?? 'gemma4:26b'}</strong>
+          </div>
+          <div className="topbar-actions">
+            {status && (
               <button
                 type="button"
                 onClick={status.paused ? handleResume : handlePause}
-                title={status.paused ? 'Riprendi loop H24' : 'Ferma immediatamente inferenza e coda'}
-                className="mt-2.5 inline-flex h-7 w-full cursor-pointer items-center justify-center gap-1.5 rounded-[7px] text-[13px] font-medium transition hover:brightness-105"
-                style={
-                  status.paused
-                    ? { background: 'var(--green)', color: '#fff' }
-                    : { background: 'color-mix(in srgb, var(--orange) 15%, transparent)', color: 'var(--orange)' }
-                }
+                aria-label={status.paused ? 'Riprendi loop H24' : 'Metti in pausa'}
+                className="toolbar-icon mobile-loop"
+                style={{ color: status.paused ? 'var(--green)' : 'var(--orange)' }}
               >
-                {status.paused ? <Play className="h-3.5 w-3.5" fill="currentColor" /> : <Pause className="h-3.5 w-3.5" fill="currentColor" />}
-                {status.paused ? 'Riprendi' : 'Metti in pausa'}
+                {status.paused ? <Play className="size-[18px]" /> : <Pause className="size-[18px]" />}
+              </button>
+            )}
+            <div className="account-pill">
+              <span className="account-avatar" aria-hidden>{user.email.slice(0, 1).toUpperCase()}</span>
+              <span className="account-email truncate" title={user.email}>{user.email}</span>
+              <button type="button" onClick={handleLogout} title="Esci" aria-label="Esci" className="toolbar-icon">
+                <LogOut className="size-[17px]" aria-hidden />
               </button>
             </div>
-          )}
-
-          <div className="flex items-center gap-2.5 rounded-[10px] px-2 py-1.5">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#a1a1a6] to-[#7c7c80] text-[12px] font-semibold text-white">
-              {user.email.slice(0, 1).toUpperCase()}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-[13px] text-label-2">{user.email}</span>
-            <button
-              type="button"
-              onClick={handleLogout}
-              title="Esci"
-              aria-label="Esci"
-              className="cursor-pointer rounded-full p-1.5 text-label-2 transition hover:bg-fill hover:text-label"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
           </div>
-        </div>
-      </aside>
-
-      {/* Barra superiore (mobile) */}
-      <header className="material-toolbar sticky top-0 z-30 flex h-12 items-center justify-between gap-3 border-b border-separator px-4 md:hidden">
-        <div className="flex min-w-0 items-center gap-2">
-          <IconTile tint="indigo" size={26}>
-            <Bot className="h-[15px] w-[15px]" strokeWidth={2.3} />
-          </IconTile>
-          <span className="truncate text-[15px] font-semibold text-label">EWM Orchestrator</span>
-        </div>
-        <div className="flex items-center gap-1">
-          {status && (
-            <button
-              type="button"
-              onClick={status.paused ? handleResume : handlePause}
-              aria-label={status.paused ? 'Riprendi loop H24' : 'Metti in pausa'}
-              className="cursor-pointer rounded-full p-2"
-              style={{ color: status.paused ? 'var(--green)' : 'var(--orange)' }}
-            >
-              {status.paused ? <Play className="h-[18px] w-[18px]" fill="currentColor" /> : <Pause className="h-[18px] w-[18px]" fill="currentColor" />}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleLogout}
-            aria-label="Esci"
-            className="cursor-pointer rounded-full p-2 text-label-2"
-          >
-            <LogOut className="h-[18px] w-[18px]" />
-          </button>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[1180px] px-4 pt-6 pb-28 sm:px-6 md:px-10 md:pt-10 md:pb-16">
+      <main id="main-content" tabIndex={-1} className="workspace-content">
         {tab === 'control' && (
           <ControlRoomPage
             status={status}
@@ -251,28 +211,20 @@ export function App() {
         {tab === 'missions' && <MissionsPage />}
       </main>
 
-      {/* Tab bar (mobile) */}
-      <nav
-        aria-label="Sezioni"
-        className="material-toolbar fixed inset-x-0 bottom-0 z-30 flex border-t border-separator pb-[env(safe-area-inset-bottom)] md:hidden"
-      >
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              aria-current={active ? 'page' : undefined}
-              className="flex flex-1 cursor-pointer flex-col items-center gap-0.5 pt-2 pb-1.5 text-[10px] font-medium"
-              style={{ color: active ? 'var(--blue)' : 'var(--gray)' }}
-            >
-              <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.3 : 1.8} />
-              {item.short}
-            </button>
-          );
-        })}
+      <nav aria-label="Sezioni" className="mobile-nav">
+        {navItems.map(({ id, label, short, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            aria-current={tab === id ? 'page' : undefined}
+            className="mobile-nav-link"
+            aria-label={label}
+          >
+            <span className="mobile-nav-icon"><Icon className="size-5" strokeWidth={1.8} aria-hidden /></span>
+            {short}
+          </button>
+        ))}
       </nav>
     </div>
   );

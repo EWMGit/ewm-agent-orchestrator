@@ -153,7 +153,7 @@ export function AgentsPage() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
         title="Subagenti"
         subtitle="Gli agenti girano in ordine, dall’orchestrator al verificatore. Scegli un agente per modificarne ruolo, strumenti e prompt."
@@ -166,7 +166,7 @@ export function AgentsPage() {
               id="agents-mission"
               value={selectedMissionId}
               onChange={(e) => setSelectedMissionId(e.target.value)}
-              className="field !w-auto min-w-[180px]"
+              className="field !w-auto min-w-[180px] max-w-full"
             >
               {missions.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -174,7 +174,7 @@ export function AgentsPage() {
                 </option>
               ))}
             </select>
-            <Button variant="filled" tint="blue" icon={<Plus className="h-4 w-4" strokeWidth={2.5} />} onClick={handleCreateNew}>
+            <Button variant="filled" icon={<Plus className="h-4 w-4" strokeWidth={2.5} />} onClick={handleCreateNew}>
               Nuovo subagente
             </Button>
           </>
@@ -199,7 +199,7 @@ export function AgentsPage() {
                       aria-current={active ? 'true' : undefined}
                       className={cx(
                         'flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left transition-colors',
-                        active ? 'bg-fill-strong' : 'hover:bg-fill/60',
+                        active ? 'bg-[var(--brand-soft)]' : 'hover:bg-fill/60',
                         !a.enabled && 'opacity-55'
                       )}
                     >
@@ -261,7 +261,7 @@ export function AgentsPage() {
                   <Button variant="destructive" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={handleDelete}>
                     Elimina
                   </Button>
-                  <Button variant="filled" tint="blue" onClick={handleSave} disabled={saving}>
+                  <Button variant="filled" onClick={handleSave} disabled={saving}>
                     {saving ? 'Salvataggio…' : 'Salva'}
                   </Button>
                 </div>
@@ -387,7 +387,7 @@ export function AgentsPage() {
                           type="checkbox"
                           checked={on}
                           onChange={() => toggleTool(t.name)}
-                          className="h-[22px] w-[22px] shrink-0 cursor-pointer rounded-full accent-[var(--blue)]"
+                          className="h-[22px] w-[22px] shrink-0 cursor-pointer rounded-full accent-[var(--brand)]"
                         />
                       </label>
                     );

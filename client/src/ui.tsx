@@ -1,14 +1,15 @@
 import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from 'react';
-import { AlertCircle, CheckCircle2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Workflow, X } from 'lucide-react';
 import type { OrchestratorStatus } from './types';
 
 /* ------------------------------------------------------------------ */
 /* Colori di sistema                                                   */
 /* ------------------------------------------------------------------ */
 
-export type Tint = 'blue' | 'green' | 'orange' | 'red' | 'purple' | 'indigo' | 'teal' | 'gray' | 'yellow';
+export type Tint = 'brand' | 'blue' | 'green' | 'orange' | 'red' | 'purple' | 'indigo' | 'teal' | 'gray' | 'yellow';
 
 export const tintVar: Record<Tint, string> = {
+  brand: 'var(--brand)',
   blue: 'var(--blue)',
   green: 'var(--green)',
   orange: 'var(--orange)',
@@ -33,6 +34,18 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ');
 }
 
+export function Brand() {
+  return (
+    <div className="brand">
+      <span className="brand-mark"><Workflow size={21} strokeWidth={2} aria-hidden /></span>
+      <span className="min-w-0">
+        <strong>EWM Orchestrator</strong>
+        <small>Eco Waste Management</small>
+      </span>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Pagina: titolo grande + sottotitolo + azioni                        */
 /* ------------------------------------------------------------------ */
@@ -47,10 +60,10 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 pb-6">
+    <header className="page-header">
       <div className="min-w-0">
-        <h1 className="text-[32px] leading-[1.1] font-bold tracking-[-0.025em] text-label">{title}</h1>
-        {subtitle && <p className="mt-1.5 max-w-[68ch] text-[15px] text-label-2">{subtitle}</p>}
+        <h1>{title}</h1>
+        {subtitle && <p>{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
@@ -58,7 +71,7 @@ export function PageHeader({
 }
 
 /* ------------------------------------------------------------------ */
-/* Sezione "inset grouped"                                             */
+/* Schede di sezione                                                   */
 /* ------------------------------------------------------------------ */
 
 export function Section({
@@ -77,15 +90,17 @@ export function Section({
   bodyClassName?: string;
 }) {
   return (
-    <section className={className}>
-      {(title || accessory) && (
-        <div className="flex items-end justify-between gap-3 px-4 pb-2">
-          {title && <h2 className="text-[13px] font-medium text-label-2">{title}</h2>}
-          {accessory}
-        </div>
-      )}
-      <div className={cx('group-inset', bodyClassName)}>{children}</div>
-      {footer && <p className="px-4 pt-2 text-[12px] leading-snug text-label-2">{footer}</p>}
+    <section className={cx('section-panel', className)}>
+      <div className="group-inset">
+        {(title || accessory) && (
+          <div className="section-header">
+            {title && <h2>{title}</h2>}
+            {accessory}
+          </div>
+        )}
+        <div className={bodyClassName}>{children}</div>
+        {footer && <p className="section-footer">{footer}</p>}
+      </div>
     </section>
   );
 }
@@ -98,7 +113,7 @@ type ButtonVariant = 'filled' | 'tinted' | 'gray' | 'plain' | 'destructive';
 
 export function Button({
   variant = 'gray',
-  tint = 'blue',
+  tint = 'brand',
   size = 'md',
   icon,
   children,
@@ -112,16 +127,17 @@ export function Button({
 }) {
   const color = tintVar[tint];
   const sizes = {
-    sm: 'h-7 px-2.5 text-[13px] gap-1 rounded-[7px]',
-    md: 'h-8 px-3.5 text-[13px] gap-1.5 rounded-[8px]',
-    lg: 'h-11 px-5 text-[15px] gap-2 rounded-[11px]',
+    sm: 'min-h-8 px-2.5 text-[12px] gap-1 rounded-[9px]',
+    md: 'min-h-9 px-3.5 text-[13px] gap-1.5 rounded-[10px]',
+    lg: 'min-h-11 px-5 text-[15px] gap-2 rounded-[11px]',
   }[size];
 
   const style: CSSProperties = {};
   let variantClass = '';
   if (variant === 'filled') {
-    style.background = color;
-    variantClass = 'text-white hover:brightness-110 active:brightness-95';
+    style.background = tint === 'brand' || tint === 'green' ? 'var(--brand-solid)' : color;
+    style.color = tint === 'brand' || tint === 'green' ? 'var(--brand-on-solid)' : '#fff';
+    variantClass = 'hover:brightness-110 active:brightness-95 shadow-[var(--shadow-action)]';
   } else if (variant === 'tinted') {
     style.background = `color-mix(in srgb, ${color} 14%, transparent)`;
     style.color = color;
@@ -134,7 +150,7 @@ export function Button({
     style.color = color;
     variantClass = 'hover:bg-fill';
   } else {
-    variantClass = 'bg-fill text-label hover:bg-fill-strong';
+    variantClass = 'border border-separator bg-elevated text-label hover:bg-fill';
   }
 
   return (
@@ -143,7 +159,7 @@ export function Button({
       {...rest}
       style={{ ...style, ...rest.style }}
       className={cx(
-        'inline-flex shrink-0 items-center justify-center font-medium whitespace-nowrap transition-[filter,background-color,opacity] duration-150 cursor-pointer disabled:cursor-default disabled:opacity-40',
+        'inline-flex shrink-0 items-center justify-center font-semibold whitespace-nowrap transition-[filter,background-color,opacity] duration-150 cursor-pointer disabled:cursor-default disabled:opacity-40',
         sizes,
         variantClass,
         className
@@ -156,7 +172,7 @@ export function Button({
 }
 
 /* ------------------------------------------------------------------ */
-/* Switch stile iOS                                                    */
+/* Interruttore                                                        */
 /* ------------------------------------------------------------------ */
 
 export function Switch({
@@ -180,12 +196,12 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="relative inline-flex h-[31px] w-[51px] shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 disabled:opacity-40"
+      className="relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 disabled:opacity-40"
       style={{ background: checked ? tintVar[tint] : 'var(--fill-strong)' }}
     >
       <span
-        className="inline-block h-[27px] w-[27px] rounded-full bg-white shadow-[0_3px_8px_rgba(0,0,0,0.15),0_1px_1px_rgba(0,0,0,0.16)] transition-transform duration-200"
-        style={{ transform: `translateX(${checked ? 22 : 2}px)` }}
+        className="inline-block size-[18px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.17)] transition-transform duration-200"
+        style={{ transform: `translateX(${checked ? 19 : 3}px)` }}
       />
     </button>
   );
@@ -212,7 +228,7 @@ export function Segmented<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className={cx('inline-flex rounded-[9px] bg-fill p-[2px]', size === 'sm' ? 'text-[12px]' : 'text-[13px]')}
+      className={cx('segmented', size === 'sm' ? 'text-[12px]' : 'text-[13px]')}
     >
       {options.map((o) => {
         const active = o.value === value;
@@ -224,11 +240,8 @@ export function Segmented<T extends string>({
             aria-checked={active}
             onClick={() => onChange(o.value)}
             className={cx(
-              'cursor-pointer rounded-[7px] font-medium whitespace-nowrap transition-all duration-150',
+              'segmented-option',
               size === 'sm' ? 'px-2.5 py-[3px]' : 'px-3 py-[5px]',
-              active
-                ? 'bg-elevated text-label shadow-[0_1px_3px_rgba(0,0,0,0.12),0_0_0_0.5px_rgba(0,0,0,0.04)]'
-                : 'text-label-2 hover:text-label'
             )}
           >
             {o.label}
@@ -278,7 +291,7 @@ export function Capsule({
 }
 
 /* ------------------------------------------------------------------ */
-/* Icona in quadrato colorato (stile Impostazioni)                     */
+/* Icona su fondo colorato                                             */
 /* ------------------------------------------------------------------ */
 
 export function IconTile({
@@ -293,12 +306,13 @@ export function IconTile({
   return (
     <span
       aria-hidden
-      className="inline-flex shrink-0 items-center justify-center text-white"
+      className="inline-flex shrink-0 items-center justify-center"
       style={{
         width: size,
         height: size,
-        borderRadius: size * 0.27,
-        background: `linear-gradient(180deg, color-mix(in srgb, ${tintVar[tint]} 82%, white) 0%, ${tintVar[tint]} 100%)`,
+        borderRadius: size * 0.29,
+        color: tintVar[tint],
+        background: `color-mix(in srgb, ${tintVar[tint]} 12%, var(--bg-elevated))`,
       }}
     >
       {children}
@@ -331,7 +345,7 @@ export function Row({
     <>
       {icon}
       <div className="min-w-0 flex-1">
-        <div className="text-[15px] text-label truncate">{label}</div>
+        <div className="truncate text-[14px] font-medium text-label">{label}</div>
         {detail && <div className="mt-0.5 text-[13px] text-label-2 truncate">{detail}</div>}
       </div>
       {value !== undefined && <div className="shrink-0 text-[15px] text-label-2 tabular">{value}</div>}
@@ -343,7 +357,7 @@ export function Row({
       <button
         type="button"
         onClick={onClick}
-        className={cx(base, 'cursor-pointer transition-colors', selected ? 'bg-fill' : 'hover:bg-fill/60', className)}
+        className={cx(base, 'cursor-pointer transition-colors', selected ? 'bg-[var(--brand-soft)]' : 'hover:bg-fill/60', className)}
       >
         {content}
       </button>
