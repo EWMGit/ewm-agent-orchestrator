@@ -16,6 +16,12 @@ import type {
 } from '../types.js';
 import { eventBus } from './eventBus.js';
 import { computeFindingFingerprint } from './fingerprint.js';
+import {
+  buildRotatingFallbackTasks,
+  MAX_VERIFY_ATTEMPTS,
+  resolvePlannedTasksStrict,
+  selectCandidateUnitsForPlanner,
+} from './plannerLogic.js';
 import { evaluateResources } from './resourceGuard.js';
 import {
   normalizeSeverity,
@@ -44,6 +50,8 @@ export class OrchestratorEngine {
 
   private manualQueue: Array<{ missionId: string; agentId?: string; workUnitId?: string }> = [];
   private replanRequestedMissions = new Set<string>();
+  private fallbackRotationIndex = 0;
+  private consecutivePlannerFailures = new Map<string, number>();
 
   constructor() {
     this.adapters.set(gitCodebaseAdapter.type, gitCodebaseAdapter);
@@ -210,6 +218,18 @@ export class OrchestratorEngine {
       );
     }
 
+    // Pota vecchi commit_diff gia analizzati (>14 giorni) per evitare accumulo infinito in work_units
+    await db.query(
+      `
+      DELETE FROM work_units
+      WHERE mission_id = $1
+        AND unit_type = 'commit_diff'
+        AND last_analyzed_at IS NOT NULL
+        AND updated_at < NOW() - INTERVAL '14 days'
+      `,
+      [mission.id]
+    );
+
     eventBus.log(
       'info',
       `Missione "${mission.name}" sincronizzata (cursor ${syncRes.cursor.slice(0, 8)}, ${discovered.length} work units).`
@@ -314,16 +334,18 @@ export class OrchestratorEngine {
       const verifier = agents.find((a) => a.is_verifier);
       const specialists = agents.filter((a) => !a.is_verifier && !a.is_orchestrator);
 
-      // 1. Se ci sono >= 4 finding pending (o richiesta manuale al Verificatore), esegui subito Stage 5 Verificatore
+      // 1. Se ci sono >= 4 finding pending eleggibili (verify_attempts < MAX_VERIFY_ATTEMPTS), esegui Stage 5 Verificatore
       if (verifier && (!manualJob?.agentId || manualJob.agentId === verifier.id)) {
         const pendingRes = await db.query<Finding>(
           `
           SELECT * FROM findings
-          WHERE mission_id = $1 AND verifier_status = 'pending'
+          WHERE mission_id = $1
+            AND verifier_status = 'pending'
+            AND verify_attempts < $2
           ORDER BY first_seen_at ASC
           LIMIT 6
           `,
-          [mission.id]
+          [mission.id, MAX_VERIFY_ATTEMPTS]
         );
         const forceVerify =
           manualJob?.agentId === verifier.id || pendingRes.rows.length >= 4;
@@ -360,11 +382,18 @@ export class OrchestratorEngine {
           queuedTaskRes.rows.length === 0;
 
         if (needsReplan) {
-          // Prima di ripianificare, se ci sono finding pending dal batch precedente, falli validare al Verificatore!
+          // Prima di ripianificare, valida eventuali finding pending ancora entro il limite tentativi (anti-livelock!)
           if (verifier && !manualJob?.agentId) {
             const pendingRes = await db.query<Finding>(
-              `SELECT * FROM findings WHERE mission_id = $1 AND verifier_status = 'pending' ORDER BY first_seen_at ASC LIMIT 6`,
-              [mission.id]
+              `
+              SELECT * FROM findings
+              WHERE mission_id = $1
+                AND verifier_status = 'pending'
+                AND verify_attempts < $2
+              ORDER BY first_seen_at ASC
+              LIMIT 6
+              `,
+              [mission.id, MAX_VERIFY_ATTEMPTS]
             );
             if (pendingRes.rows.length > 0) {
               await this.runVerifierStage(mission, verifier, pendingRes.rows, settings, 'sweep');
@@ -548,50 +577,8 @@ export class OrchestratorEngine {
       const directives = directivesRes.rows;
       const allUnits = allUnitsRes.rows;
 
-      // Estrae parole chiave dalle direttive utente per assicurarsi che le unit corrispondenti siano nel pool candidato!
-      const directiveTokens = directives
-        .flatMap((d) =>
-          d.directive_text
-            .toLowerCase()
-            .replace(/[^a-z0-9àèéìòù_-]+/g, ' ')
-            .split(/\s+/)
-            .filter((w) => w.length >= 4)
-        );
-
-      const prioritizedUnits: WorkUnit[] = [];
-      const seenKeys = new Set<string>();
-      const pushUnit = (u: WorkUnit) => {
-        if (!seenKeys.has(u.unit_key) && prioritizedUnits.length < 24) {
-          seenKeys.add(u.unit_key);
-          prioritizedUnits.push(u);
-        }
-      };
-
-      // 1. Commit diff & worker critici + audit SQL
-      for (const u of allUnits) {
-        if (u.unit_type === 'commit_diff' || u.unit_type === 'worker') pushUnit(u);
-      }
-      // 2. Unit che matchano le direttive dell'utente
-      if (directiveTokens.length > 0) {
-        for (const u of allUnits) {
-          const hay = `${u.unit_key} ${u.title} ${JSON.stringify(u.metadata_json)}`.toLowerCase();
-          if (directiveTokens.some((tok) => hay.includes(tok))) {
-            pushUnit(u);
-          }
-        }
-      }
-      // 3. Slice con piu file/tabelle mai analizzate o meno recenti (ruotando per coprire tutta la codebase)
-      const remainingSorted = [...allUnits].sort((a, b) => {
-        const aTime = a.last_analyzed_at ? new Date(a.last_analyzed_at).getTime() : 0;
-        const bTime = b.last_analyzed_at ? new Date(b.last_analyzed_at).getTime() : 0;
-        if (aTime !== bTime) return aTime - bTime;
-        const aFiles = Array.isArray(a.metadata_json.files) ? a.metadata_json.files.length : 0;
-        const bFiles = Array.isArray(b.metadata_json.files) ? b.metadata_json.files.length : 0;
-        return bFiles - aFiles;
-      });
-      for (const u of remainingSorted) {
-        pushUnit(u);
-      }
+      // Quote bilanciate per categoria: garantisce che gli slice non vengano mai schiacciati da commit_diff/worker
+      const prioritizedUnits = selectCandidateUnitsForPlanner(allUnits, directives);
 
       const compiledSchema = adapter?.getCompiledSqlSchema
         ? await adapter.getCompiledSqlSchema(mission)
@@ -625,40 +612,41 @@ export class OrchestratorEngine {
         resources,
       });
 
-      const unitByKey = new Map(allUnits.map((u) => [u.unit_key, u]));
-      const specialistBySlug = new Map(specialists.map((s) => [s.slug.toLowerCase(), s]));
+      const validFindingIds = new Set(recentFindingsRes.rows.map((f) => f.id));
+      const { accepted, rejectedReasons } = resolvePlannedTasksStrict(
+        plan?.tasks ?? [],
+        specialists,
+        prioritizedUnits,
+        validFindingIds
+      );
+
+      for (const reason of rejectedReasons) {
+        eventBus.log('warn', `Planner task scartato (strict matching): ${reason}`);
+        metrics.logs.push({ ts: new Date().toISOString(), level: 'warn', msg: `Scartato: ${reason}` });
+      }
+
+      const finalTasks =
+        accepted.length > 0
+          ? accepted
+          : buildRotatingFallbackTasks(specialists, prioritizedUnits, this.fallbackRotationIndex++, 2);
 
       const strategicSummary =
-        plan?.strategic_summary ??
-        'Piano fallback automatico: selezione delle unita prioritarie non ancora analizzate.';
+        accepted.length > 0 && plan?.strategic_summary
+          ? plan.strategic_summary
+          : 'Piano fallback rotativo automatico: l\'AI Orchestrator non ha prodotto task validi in questo turno.';
       const focusAreas = plan?.focus_areas ?? [];
 
       const planInsert = await db.query<{ id: string }>(
         `
         INSERT INTO orchestrator_plans (mission_id, run_id, strategic_summary, focus_areas_json, tasks_created)
-        VALUES ($1, $2, $3, $4::jsonb, 0)
+        VALUES ($1, $2, $3, $4::jsonb, $5)
         RETURNING id
         `,
-        [mission.id, runId, strategicSummary, JSON.stringify(focusAreas)]
+        [mission.id, runId, strategicSummary, JSON.stringify(focusAreas), finalTasks.length]
       );
       const planId = planInsert.rows[0].id;
 
-      let createdTasks = 0;
-      const plannedItems = plan?.tasks ?? [];
-      for (const item of plannedItems) {
-        const agent = specialistBySlug.get(item.agent_slug.toLowerCase()) ?? specialists[0];
-        const unit =
-          unitByKey.get(item.unit_key) ??
-          allUnits.find((u) => u.unit_key.includes(item.unit_key) || item.unit_key.includes(u.unit_key)) ??
-          prioritizedUnits[createdTasks % Math.max(1, prioritizedUnits.length)];
-        if (!unit) continue;
-
-        const validParentFinding =
-          item.parent_finding_id &&
-          recentFindingsRes.rows.some((f) => f.id === item.parent_finding_id)
-            ? item.parent_finding_id
-            : null;
-
+      for (const item of finalTasks) {
         await db.query(
           `
           INSERT INTO orchestrator_tasks (
@@ -670,46 +658,19 @@ export class OrchestratorEngine {
           [
             mission.id,
             planId,
-            agent.id,
-            unit.id,
-            validParentFinding,
-            Math.min(100, Math.max(1, item.priority)),
-            item.title.slice(0, 200),
-            item.brief.slice(0, 2000),
-            (item.rationale || '').slice(0, 1000),
+            item.agent.id,
+            item.unit.id,
+            item.parentFindingId,
+            item.priority,
+            item.title,
+            item.brief,
+            item.rationale,
           ]
         );
-        createdTasks++;
       }
 
-      // Fallback anti-stallo se l'LLM non ha restituito task validi
-      if (createdTasks === 0 && prioritizedUnits.length > 0) {
-        const fallbackUnit = prioritizedUnits[0];
-        for (const sp of specialists.slice(0, 2)) {
-          await db.query(
-            `
-            INSERT INTO orchestrator_tasks (
-              mission_id, plan_id, agent_id, work_unit_id, priority, title, brief, rationale, status
-            )
-            VALUES ($1, $2, $3, $4, 50, $5, $6, 'Fallback automatico anti-stallo', 'queued')
-            `,
-            [
-              mission.id,
-              planId,
-              sp.id,
-              fallbackUnit.id,
-              `Analisi ${sp.name} su ${fallbackUnit.title}`,
-              `Esegui una verifica completa di ${sp.role} sui file e sullo schema SQL di ${fallbackUnit.title}.`,
-            ]
-          );
-          createdTasks++;
-        }
-      }
-
-      await db.query('UPDATE orchestrator_plans SET tasks_created = $1 WHERE id = $2', [
-        createdTasks,
-        planId,
-      ]);
+      const createdTasks = finalTasks.length;
+      this.consecutivePlannerFailures.set(mission.id, 0);
 
       await db.query(
         `
@@ -751,6 +712,46 @@ export class OrchestratorEngine {
         [isAbort ? 'aborted' : 'failed', msg.slice(0, 1000), runId]
       );
       eventBus.log(isAbort ? 'warn' : 'error', `AI Orchestrator ${isAbort ? 'interrotto' : 'fallito'}: ${msg}`);
+
+      // Anti-livelock sul Planner: dopo 2 eccezioni consecutive (non abort), accoda un batch fallback rotativo
+      if (!isAbort) {
+        const failures = (this.consecutivePlannerFailures.get(mission.id) ?? 0) + 1;
+        this.consecutivePlannerFailures.set(mission.id, failures);
+        if (failures >= 2) {
+          this.consecutivePlannerFailures.set(mission.id, 0);
+          try {
+            const unitsRes = await db.query<WorkUnit>(
+              'SELECT * FROM work_units WHERE mission_id = $1 ORDER BY last_analyzed_at ASC NULLS FIRST LIMIT 20',
+              [mission.id]
+            );
+            const fallback = buildRotatingFallbackTasks(
+              specialists,
+              unitsRes.rows,
+              this.fallbackRotationIndex++,
+              2
+            );
+            for (const item of fallback) {
+              await db.query(
+                `
+                INSERT INTO orchestrator_tasks (
+                  mission_id, agent_id, work_unit_id, priority, title, brief, rationale, status
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued')
+                `,
+                [mission.id, item.agent.id, item.unit.id, item.priority, item.title, item.brief, item.rationale]
+              );
+            }
+            if (fallback.length > 0) {
+              eventBus.log(
+                'warn',
+                `Anti-livelock Planner: accodati ${fallback.length} task fallback rotativi dopo 2 errori consecutivi.`
+              );
+            }
+          } catch {
+            // ignore secondary error
+          }
+        }
+      }
     } finally {
       this.currentRunId = null;
       this.currentMissionName = null;
@@ -1023,6 +1024,13 @@ export class OrchestratorEngine {
     await this.broadcastStatus();
 
     try {
+      // Incrementa subito verify_attempts per ogni finding del batch (anti-livelock garantito anche su crash/timeout!)
+      const batchIds = pendingFindings.map((f) => f.id);
+      await db.query(
+        `UPDATE findings SET verify_attempts = verify_attempts + 1, updated_at = NOW() WHERE id = ANY($1::uuid[])`,
+        [batchIds]
+      );
+
       const compiledSchema = adapter.getCompiledSqlSchema
         ? await adapter.getCompiledSqlSchema(mission)
         : null;
@@ -1058,9 +1066,11 @@ export class OrchestratorEngine {
       let verifiedCount = 0;
       let rejectedCount = 0;
       const pendingIds = new Set(pendingFindings.map((f) => f.id));
+      const handledIds = new Set<string>();
 
       for (const v of verdicts) {
         if (!pendingIds.has(v.finding_id)) continue;
+        handledIds.add(v.finding_id);
         if (v.verdict === 'verified') verifiedCount++;
         else rejectedCount++;
 
@@ -1083,6 +1093,19 @@ export class OrchestratorEngine {
           ]
         );
         eventBus.emitEvent('finding_verified', { id: v.finding_id, verdict: v.verdict });
+      }
+
+      // Segna una nota esplicita sui finding che hanno raggiunto MAX_VERIFY_ATTEMPTS senza verdetto
+      const unhandledIds = batchIds.filter((id) => !handledIds.has(id));
+      if (unhandledIds.length > 0) {
+        await db.query(
+          `
+          UPDATE findings
+          SET verifier_notes = COALESCE(verifier_notes, 'Verifica automatica non conclusa dopo 3 tentativi — richiesta revisione manuale.')
+          WHERE id = ANY($1::uuid[]) AND verifier_status = 'pending' AND verify_attempts >= $2
+          `,
+          [unhandledIds, MAX_VERIFY_ATTEMPTS]
+        );
       }
 
       await db.query(

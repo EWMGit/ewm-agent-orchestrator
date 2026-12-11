@@ -27,6 +27,7 @@ const createMissionSchema = z.object({
   config_json: z.record(z.unknown()).default({}),
   enabled: z.boolean().optional().default(true),
   seed_default_agents: z.boolean().optional().default(true),
+  enable_orchestrator: z.boolean().optional().default(false),
 });
 
 missionsRouter.post('/', async (req, res) => {
@@ -49,7 +50,7 @@ missionsRouter.post('/', async (req, res) => {
 
   const mission = created.rows[0];
   if (d.seed_default_agents) {
-    await seedDefaultAgents(db, mission.id);
+    await seedDefaultAgents(db, mission.id, d.enable_orchestrator);
   }
   res.status(201).json({ mission });
 });

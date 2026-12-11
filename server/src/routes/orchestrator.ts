@@ -65,8 +65,8 @@ const createDirectiveSchema = z.object({
   mission_id: z.string().uuid(),
   directive_text: z.string().min(4).max(1500),
   priority: z.enum(['high', 'normal']).default('high'),
-  replan_now: z.boolean().optional().default(true),
-  cancel_pending_queue: z.boolean().optional().default(true),
+  replan_now: z.boolean().optional().default(false),
+  cancel_pending_queue: z.boolean().optional().default(false),
 });
 
 orchestratorRouter.post('/directives', async (req, res) => {

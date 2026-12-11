@@ -71,6 +71,7 @@ export const api = {
     config_json: Record<string, unknown>;
     enabled: boolean;
     seed_default_agents: boolean;
+    enable_orchestrator?: boolean;
   }) =>
     request<{ mission: Mission }>('/api/missions', {
       method: 'POST',

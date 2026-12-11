@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  AlertCircle,
   Brain,
   CheckCircle2,
   Clock,
@@ -38,23 +39,33 @@ export function OrchestratorPage() {
 
   const [directiveText, setDirectiveText] = useState('');
   const [priority, setPriority] = useState<'high' | 'normal'>('high');
+  const [clearQueueOnSave, setClearQueueOnSave] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   async function loadMissions() {
-    const res = await api.getMissions();
-    setMissions(res.missions);
-    if (!selectedMissionId && res.missions[0]) {
-      setSelectedMissionId(res.missions[0].id);
+    try {
+      const res = await api.getMissions();
+      setMissions(res.missions);
+      if (!selectedMissionId && res.missions[0]) {
+        setSelectedMissionId(res.missions[0].id);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore caricamento missioni');
     }
   }
 
   async function loadOverview(missionId: string) {
     if (!missionId) return;
-    const res = await api.getOrchestratorOverview(missionId);
-    setDirectives(res.directives);
-    setPlans(res.plans);
-    setTasks(res.tasks);
+    try {
+      const res = await api.getOrchestratorOverview(missionId);
+      setDirectives(res.directives);
+      setPlans(res.plans);
+      setTasks(res.tasks);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore caricamento stato AI Orchestrator');
+    }
   }
 
   useEffect(() => {
@@ -68,58 +79,103 @@ export function OrchestratorPage() {
     return () => clearInterval(t);
   }, [selectedMissionId]);
 
+  const latestPlan = plans[0] ?? null;
+  const queuedCount = tasks.filter((t) => t.status === 'queued').length;
+  const runningTask = tasks.find((t) => t.status === 'running') ?? null;
+
   async function handleAddDirective(e: FormEvent) {
     e.preventDefault();
     if (!selectedMissionId || directiveText.trim().length < 4) return;
+    if (clearQueueOnSave && queuedCount > 0) {
+      const ok = confirm(
+        `Vuoi davvero svuotare i ${queuedCount} task attualmente in coda e prenotare una ripianificazione al termine del run corrente?`
+      );
+      if (!ok) return;
+    }
+
     setBusy(true);
     setNotice(null);
+    setError(null);
     try {
       await api.createDirective({
         mission_id: selectedMissionId,
         directive_text: directiveText.trim(),
         priority,
-        replan_now: true,
-        cancel_pending_queue: true,
+        replan_now: clearQueueOnSave,
+        cancel_pending_queue: clearQueueOnSave,
       });
       setDirectiveText('');
-      setNotice('Direttiva salvata! L\'AI Orchestrator ripianifichera i task al prossimo turno.');
+      setNotice(
+        clearQueueOnSave
+          ? 'Direttiva salvata e coda pendente svuotata: l\'AI Orchestrator generera il nuovo piano appena termina l\'esecuzione corrente.'
+          : 'Direttiva salvata: sara applicata dal prossimo ciclo di pianificazione senza interrompere i task gia in coda.'
+      );
       await loadOverview(selectedMissionId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossibile salvare la direttiva');
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleReplanNow() {
+  async function handleReplanNextTurn() {
     if (!selectedMissionId) return;
+    if (queuedCount > 0) {
+      const ok = confirm(
+        `Ci sono ${queuedCount} task ancora in coda: vuoi annullarli e prenotare un nuovo piano al termine del run in corso?`
+      );
+      if (!ok) return;
+    }
+
     setBusy(true);
     setNotice(null);
+    setError(null);
     try {
       await api.replanOrchestrator(selectedMissionId, true);
-      setNotice('Richiesta ripianificazione immediata: la coda precedente e stata svuotata e l\'AI Orchestrator sta preparando un nuovo piano.');
+      setNotice(
+        'Ripianificazione prenotata: l\'AI Orchestrator generera il nuovo piano appena termina l\'esecuzione corrente.'
+      );
       await loadOverview(selectedMissionId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore richiesta ripianificazione');
     } finally {
       setBusy(false);
     }
   }
 
   async function handleToggleDirective(d: OrchestratorDirective) {
-    await api.updateDirective(d.id, { active: !d.active });
-    await loadOverview(selectedMissionId);
+    setError(null);
+    try {
+      await api.updateDirective(d.id, { active: !d.active });
+      await loadOverview(selectedMissionId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore aggiornamento direttiva');
+    }
   }
 
-  async function handleDeleteDirective(id: string) {
-    await api.deleteDirective(id);
-    await loadOverview(selectedMissionId);
+  async function handleDeleteDirective(d: OrchestratorDirective) {
+    if (!confirm(`Eliminare definitivamente questa direttiva?\n\n"${d.directive_text.slice(0, 120)}"`)) {
+      return;
+    }
+    setError(null);
+    try {
+      await api.deleteDirective(d.id);
+      await loadOverview(selectedMissionId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore eliminazione direttiva');
+    }
   }
 
-  async function handleCancelTask(id: string) {
-    await api.cancelTask(id);
-    await loadOverview(selectedMissionId);
+  async function handleCancelTask(t: OrchestratorTask) {
+    if (!confirm(`Saltare il task in coda "${t.title}"?`)) return;
+    setError(null);
+    try {
+      await api.cancelTask(t.id);
+      await loadOverview(selectedMissionId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore annullamento task');
+    }
   }
-
-  const latestPlan = plans[0] ?? null;
-  const queuedCount = tasks.filter((t) => t.status === 'queued').length;
-  const runningTask = tasks.find((t) => t.status === 'running') ?? null;
 
   return (
     <div className="space-y-6">
@@ -132,13 +188,17 @@ export function OrchestratorPage() {
           <div>
             <h2 className="text-lg font-semibold text-white">AI Orchestrator (Tech Lead AI)</h2>
             <p className="text-xs text-slate-300 mt-0.5">
-              Decide autonomamente strategia, priorita e brief operativi diversi per ogni subagente in base alle tue direttive, ai commit e ai finding scoperti.
+              Decide autonomamente strategia, priorita e brief operativi mirati per ogni subagente in base alle tue direttive, ai commit e ai finding scoperti.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="orch-mission-select" className="sr-only">
+            Seleziona missione
+          </label>
           <select
+            id="orch-mission-select"
             value={selectedMissionId}
             onChange={(e) => setSelectedMissionId(e.target.value)}
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
@@ -151,15 +211,33 @@ export function OrchestratorPage() {
           </select>
 
           <button
-            onClick={handleReplanNow}
+            onClick={handleReplanNextTurn}
             disabled={busy || !selectedMissionId}
             className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-50 px-3.5 py-2 text-xs font-medium text-white transition cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
-            Ripianifica Ora
+            Ripianifica al Prossimo Turno
           </button>
         </div>
       </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>{error}</span>
+          </div>
+          <button
+            onClick={() => setError(null)}
+            className="text-rose-300 hover:text-white text-[11px] cursor-pointer"
+          >
+            Chiudi
+          </button>
+        </div>
+      )}
 
       {notice && (
         <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
@@ -177,29 +255,54 @@ export function OrchestratorPage() {
           </div>
 
           <form onSubmit={handleAddDirective} className="space-y-2.5">
-            <textarea
-              rows={3}
-              value={directiveText}
-              onChange={(e) => setDirectiveText(e.target.value)}
-              placeholder='Es. "Concentrati sui flussi dei citizen-tickets, controlla le policy RLS mancanti su citizen_addresses e cerca query lente Supabase..."'
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
-            />
-            <div className="flex items-center justify-between gap-2">
-              <select
-                value={priority}
-                onChange={(e) => setPriority(e.target.value as 'high' | 'normal')}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+            <div>
+              <label
+                htmlFor="directive-input"
+                className="block text-[11px] font-medium text-slate-300 mb-1"
               >
-                <option value="high">Priorita: Alta</option>
-                <option value="normal">Priorita: Normale</option>
-              </select>
+                Nuova direttiva strategica (in italiano)
+              </label>
+              <textarea
+                id="directive-input"
+                rows={3}
+                value={directiveText}
+                onChange={(e) => setDirectiveText(e.target.value)}
+                placeholder='Es. "Concentrati sui flussi dei citizen-tickets, controlla le policy RLS mancanti su citizen_addresses e cerca query lente Supabase..."'
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={clearQueueOnSave}
+                onChange={(e) => setClearQueueOnSave(e.target.checked)}
+              />
+              Svuota i {queuedCount} task gia in coda e ripianifica al termine del run corrente
+            </label>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-2">
+                <label htmlFor="directive-priority" className="text-[11px] text-slate-400">
+                  Priorita:
+                </label>
+                <select
+                  id="directive-priority"
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value as 'high' | 'normal')}
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                >
+                  <option value="high">Alta</option>
+                  <option value="normal">Normale</option>
+                </select>
+              </div>
               <button
                 type="submit"
                 disabled={busy || directiveText.trim().length < 4}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" />
-                Invia & Ripianifica
+                {clearQueueOnSave ? 'Salva & Ripianifica' : 'Salva Direttiva'}
               </button>
             </div>
           </form>
@@ -233,9 +336,10 @@ export function OrchestratorPage() {
                         {d.active ? 'ON' : 'OFF'}
                       </button>
                       <button
-                        onClick={() => void handleDeleteDirective(d.id)}
+                        onClick={() => void handleDeleteDirective(d)}
                         className="rounded p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
                         title="Elimina direttiva"
+                        aria-label="Elimina direttiva"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -264,7 +368,7 @@ export function OrchestratorPage() {
 
           {!latestPlan ? (
             <div className="rounded-lg border border-dashed border-slate-700 bg-slate-950/50 p-6 text-center text-xs text-slate-400">
-              L&apos;AI Orchestrator generera il suo primo piano strategico appena la coda e vuota o premi <strong>Ripianifica Ora</strong>.
+              L&apos;AI Orchestrator generera il suo primo piano strategico appena la coda e vuota o prenoti una ripianificazione.
             </div>
           ) : (
             <div className="space-y-3">
@@ -335,7 +439,7 @@ export function OrchestratorPage() {
         <div className="divide-y divide-slate-800/70">
           {tasks.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
-              Nessun task pianificato finora. Premi <strong>Ripianifica Ora</strong> oppure lascia girare l&apos;Orchestrator H24.
+              Nessun task pianificato finora.
             </div>
           ) : (
             tasks.map((t) => (
@@ -380,7 +484,7 @@ export function OrchestratorPage() {
                     </span>
                     {t.status === 'queued' && (
                       <button
-                        onClick={() => void handleCancelTask(t.id)}
+                        onClick={() => void handleCancelTask(t)}
                         className="rounded border border-slate-700 bg-slate-800 hover:bg-rose-500/20 hover:text-rose-300 px-2 py-0.5 text-[10px] text-slate-300 cursor-pointer"
                       >
                         Salta

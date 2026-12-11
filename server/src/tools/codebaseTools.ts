@@ -3,22 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { formatTableSchemaSummary } from '../adapters/sqlSchemaCompactor.js';
+import { safeResolveInsideReal } from '../security/guards.js';
 import { toolRegistry } from './registry.js';
 
 const execFileAsync = promisify(execFile);
-
-function safeResolveInside(root: string, relPath: string): string {
-  const cleaned = (relPath || '.').replace(/^\/+/, '');
-  const resolvedRoot = path.resolve(root);
-  const resolvedTarget = path.resolve(resolvedRoot, cleaned);
-  if (
-    resolvedTarget !== resolvedRoot &&
-    !resolvedTarget.startsWith(resolvedRoot + path.sep)
-  ) {
-    throw new Error('Accesso negato: percorso fuori dal workspace read-only');
-  }
-  return resolvedTarget;
-}
 
 export function registerCodebaseTools(): void {
   toolRegistry.register({
@@ -41,10 +29,10 @@ export function registerCodebaseTools(): void {
     },
     async execute(args, ctx) {
       const dir = String(args.dir ?? '.');
-      const fullDir = safeResolveInside(ctx.workspaceRoot, dir);
+      const fullDir = await safeResolveInsideReal(ctx.workspaceRoot, dir);
       const entries = await fs.readdir(fullDir, { withFileTypes: true });
       const filtered = entries
-        .filter((e) => !['.git', 'node_modules', 'dist'].includes(e.name))
+        .filter((e) => !e.isSymbolicLink() && !['.git', 'node_modules', 'dist'].includes(e.name))
         .slice(0, 80)
         .map((e) => `${e.isDirectory() ? '[DIR] ' : ''}${e.name}`);
       return filtered.length > 0 ? filtered.join('\n') : '(cartella vuota)';
@@ -73,7 +61,7 @@ export function registerCodebaseTools(): void {
     },
     async execute(args, ctx) {
       const filePath = String(args.file_path ?? '');
-      const fullPath = safeResolveInside(ctx.workspaceRoot, filePath);
+      const fullPath = await safeResolveInsideReal(ctx.workspaceRoot, filePath);
       const start = Math.max(1, Number(args.start_line ?? 1) || 1);
       const requestedEnd = Number(args.end_line ?? start + 120) || start + 120;
       const end = Math.min(start + 199, Math.max(start, requestedEnd));
@@ -112,13 +100,14 @@ export function registerCodebaseTools(): void {
       const query = String(args.query ?? '').trim();
       if (!query || query.length < 2) return 'Query troppo corta.';
       const targetDir = args.subpath
-        ? safeResolveInside(ctx.workspaceRoot, String(args.subpath))
-        : ctx.workspaceRoot;
+        ? await safeResolveInsideReal(ctx.workspaceRoot, String(args.subpath))
+        : await safeResolveInsideReal(ctx.workspaceRoot, '.');
 
       try {
         const { stdout } = await execFileAsync(
           'rg',
           [
+            '--no-follow',
             '--fixed-strings',
             '--ignore-case',
             '--line-number',

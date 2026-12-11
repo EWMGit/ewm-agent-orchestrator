@@ -17,6 +17,7 @@ export function MissionsPage() {
   const [newName, setNewName] = useState('');
   const [newRepo, setNewRepo] = useState('');
   const [newBranch, setNewBranch] = useState('main');
+  const [newEnableOrchestrator, setNewEnableOrchestrator] = useState(false);
 
   async function loadAll() {
     const [mRes, sRes] = await Promise.all([api.getMissions(), api.getSettings()]);
@@ -74,10 +75,12 @@ export function MissionsPage() {
       },
       enabled: true,
       seed_default_agents: true,
+      enable_orchestrator: newEnableOrchestrator,
     });
     setNewName('');
     setNewRepo('');
     setNewBranch('main');
+    setNewEnableOrchestrator(false);
     setShowNewForm(false);
     await loadAll();
   }
@@ -165,6 +168,14 @@ export function MissionsPage() {
                 Crea
               </button>
             </div>
+            <label className="sm:col-span-4 inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={newEnableOrchestrator}
+                onChange={(e) => setNewEnableOrchestrator(e.target.checked)}
+              />
+              Attiva subito l&apos;AI Orchestrator (Planner automatico) per questa missione (altrimenti parte in modalita sweep deterministico e puoi attivarlo da Subagenti)
+            </label>
           </form>
         )}
 

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import ts from 'typescript';
 import { getConfig } from '../config.js';
+import { safeResolveInsideReal, validateGitRepoUrl } from '../security/guards.js';
 import type { GitCodebaseMissionConfig, Mission } from '../types.js';
 import {
   compileSqlMigrations,
@@ -161,7 +162,10 @@ export class GitCodebaseAdapter implements SourceAdapter {
     return path.join(getConfig().WORKSPACES_DIR, mission.id);
   }
 
-  private async runGit(args: string[], cwd?: string): Promise<string> {
+  private async runGit(
+    args: string[],
+    options?: { cwd?: string; allowToken?: boolean }
+  ): Promise<string> {
     const rawToken = getConfig().GIT_READONLY_TOKEN?.trim().replace(/^["']|["']$/g, '') ?? '';
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -169,14 +173,20 @@ export class GitCodebaseAdapter implements SourceAdapter {
     };
 
     let askpassPath: string | null = null;
-    if (rawToken && (args[0] === 'clone' || args[0] === 'fetch' || args[0] === 'ls-remote')) {
-      // Usa GIT_ASKPASS invece di -c http.extraHeader: il token non compare mai negli argomenti CLI o nei log
+    const isRemoteOp = args[0] === 'clone' || args[0] === 'fetch' || args[0] === 'ls-remote';
+    if (rawToken && isRemoteOp && options?.allowToken === true) {
+      // Usa GIT_ASKPASS vincolato SOLO a github.com: il token non viene mai inviato ad altri host né compare nei log
       askpassPath = path.join('/tmp', `ewm-askpass-${crypto.randomBytes(8).toString('hex')}.sh`);
       const script = [
         '#!/bin/sh',
         'case "$1" in',
-        '  *Username*|*username*) printf "%s\\n" "x-access-token" ;;',
-        '  *) printf "%s\\n" "$EWM_GIT_TOKEN" ;;',
+        '  *github.com*)',
+        '    case "$1" in',
+        '      *Username*|*username*) printf "%s\\n" "x-access-token" ;;',
+        '      *) printf "%s\\n" "$EWM_GIT_TOKEN" ;;',
+        '    esac',
+        '    ;;',
+        '  *) printf "\\n" ;;',
         'esac',
         '',
       ].join('\n');
@@ -187,7 +197,7 @@ export class GitCodebaseAdapter implements SourceAdapter {
 
     try {
       const { stdout } = await execFileAsync('git', args, {
-        cwd,
+        cwd: options?.cwd,
         timeout: 120_000,
         maxBuffer: 15 * 1024 * 1024,
         env,
@@ -212,14 +222,18 @@ export class GitCodebaseAdapter implements SourceAdapter {
     if (cfg.local_path) {
       let cursor = 'local';
       try {
-        cursor = await this.runGit(['rev-parse', 'HEAD'], workspaceRoot);
+        cursor = await this.runGit(['rev-parse', 'HEAD'], { cwd: workspaceRoot });
       } catch {
         cursor = `local-${Date.now()}`;
       }
       return { cursor, changed: cursor !== mission.last_cursor };
     }
 
-    const branch = cfg.branch || 'main';
+    const validatedRepo = validateGitRepoUrl(cfg.repo_url);
+    const branch = (cfg.branch || 'main').trim();
+    if (!/^[a-zA-Z0-9._/-]+$/.test(branch) || branch.startsWith('-')) {
+      throw new Error(`Nome branch non valido: ${branch}`);
+    }
     await fs.mkdir(path.dirname(workspaceRoot), { recursive: true });
 
     let exists = false;
@@ -231,22 +245,29 @@ export class GitCodebaseAdapter implements SourceAdapter {
     }
 
     if (!exists) {
-      await this.runGit([
-        'clone',
-        '--depth',
-        '50',
-        '--branch',
-        branch,
-        '--single-branch',
-        cfg.repo_url,
-        workspaceRoot,
-      ]);
+      await this.runGit(
+        [
+          'clone',
+          '--depth',
+          '50',
+          '--branch',
+          branch,
+          '--single-branch',
+          '--',
+          validatedRepo.url,
+          workspaceRoot,
+        ],
+        { allowToken: validatedRepo.allowToken }
+      );
     } else {
-      await this.runGit(['fetch', 'origin', branch, '--depth', '50'], workspaceRoot);
-      await this.runGit(['reset', '--hard', `origin/${branch}`], workspaceRoot);
+      await this.runGit(['fetch', 'origin', branch, '--depth', '50'], {
+        cwd: workspaceRoot,
+        allowToken: validatedRepo.allowToken,
+      });
+      await this.runGit(['reset', '--hard', `origin/${branch}`], { cwd: workspaceRoot });
     }
 
-    const newCursor = await this.runGit(['rev-parse', 'HEAD'], workspaceRoot);
+    const newCursor = await this.runGit(['rev-parse', 'HEAD'], { cwd: workspaceRoot });
     const changed = Boolean(mission.last_cursor && mission.last_cursor !== newCursor);
 
     let commitDiffUnit: DiscoveredWorkUnit | undefined;
@@ -254,7 +275,7 @@ export class GitCodebaseAdapter implements SourceAdapter {
       try {
         const changedFilesRaw = await this.runGit(
           ['diff', '--name-only', `${mission.last_cursor}..${newCursor}`],
-          workspaceRoot
+          { cwd: workspaceRoot }
         );
         const changedFiles = changedFilesRaw
           .split(/\r?\n/)
@@ -322,6 +343,7 @@ export class GitCodebaseAdapter implements SourceAdapter {
     }
 
     for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
       if (IGNORE_DIRS.has(entry.name)) continue;
       const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
@@ -510,7 +532,9 @@ export class GitCodebaseAdapter implements SourceAdapter {
       const fromSha = String(unit.metadata_json.from_sha ?? '');
       const toSha = String(unit.metadata_json.to_sha ?? '');
       try {
-        const diff = await this.runGit(['diff', '-U5', `${fromSha}..${toSha}`], workspaceRoot);
+        const diff = await this.runGit(['diff', '-U5', `${fromSha}..${toSha}`], {
+          cwd: workspaceRoot,
+        });
         const clipped = diff.slice(0, Math.floor(maxChars * 0.7));
         sections.push(`## GIT DIFF (${fromSha.slice(0, 8)}..${toSha.slice(0, 8)})\n\`\`\`diff\n${clipped}\n\`\`\``);
         currentChars += clipped.length;
@@ -554,8 +578,12 @@ export class GitCodebaseAdapter implements SourceAdapter {
     const files = (unit.metadata_json.files as string[] | undefined) ?? [];
     for (const relPath of files) {
       if (currentChars >= maxChars - 1200) break;
-      const fullPath = path.resolve(workspaceRoot, relPath);
-      if (!fullPath.startsWith(workspaceRoot)) continue;
+      let fullPath: string;
+      try {
+        fullPath = await safeResolveInsideReal(workspaceRoot, relPath);
+      } catch {
+        continue;
+      }
 
       let content: string;
       try {
