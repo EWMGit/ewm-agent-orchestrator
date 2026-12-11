@@ -2,6 +2,11 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import {
+  compressLinesForAudit,
+  defaultCompressOptions,
+  formatRawNumberedLines,
+} from '../adapters/codeCompressor.js';
 import { formatTableSchemaSummary } from '../adapters/sqlSchemaCompactor.js';
 import { safeResolveInsideReal } from '../security/guards.js';
 import { toolRegistry } from './registry.js';
@@ -54,6 +59,10 @@ export function registerCodebaseTools(): void {
             file_path: { type: 'string', description: 'Percorso relativo del file (es. "server/src/index.ts")' },
             start_line: { type: 'number', description: 'Riga iniziale (1-based)' },
             end_line: { type: 'number', description: 'Riga finale inclusa (max start_line + 199)' },
+            raw: {
+              type: 'boolean',
+              description: 'Opzionale: true per il testo originale integrale (con import, righe vuote e className). Default false (compresso).',
+            },
           },
           required: ['file_path', 'start_line', 'end_line'],
         },
@@ -72,8 +81,14 @@ export function registerCodebaseTools(): void {
       if (slice.length === 0) {
         return `File ${filePath} ha solo ${lines.length} righe.`;
       }
-      return `FILE ${filePath} (L${start}-L${Math.min(end, lines.length)} / ${lines.length}):\n` +
-        slice.map((l, idx) => `${start + idx}: ${l}`).join('\n');
+      const header = `FILE ${filePath} (L${start}-L${Math.min(end, lines.length)} / ${lines.length})`;
+      const wantRaw = args.raw === true || args.raw === 'true' || ctx.mission.config_json?.compress_code === false;
+      if (wantRaw) {
+        return `${header}:\n${formatRawNumberedLines(slice, start)}`;
+      }
+      // Stessa compressione del Context Pack (numeri di riga originali): meno token per ogni tool call
+      const compressed = compressLinesForAudit(slice, start, defaultCompressOptions(filePath));
+      return `${header} [compresso: ${compressed.omittedLines} righe vuote/import omesse, className abbreviati]:\n${compressed.text}`;
     },
   });
 
