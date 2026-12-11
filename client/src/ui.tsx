@@ -1,5 +1,5 @@
-import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from 'react';
-import { AlertCircle, CheckCircle2, Workflow, X } from 'lucide-react';
+import { useId, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
+import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import type { OrchestratorStatus } from './types';
 
 /* ------------------------------------------------------------------ */
@@ -34,10 +34,32 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ');
 }
 
+/** Marchio dell'app: foglia con i nodi degli agenti. Lo stesso disegno è l'icona installabile. */
+export function AppMark({ className, size }: { className?: string; size?: number }) {
+  const gradientId = `app-mark-${useId().replace(/:/g, '')}`;
+  return (
+    <svg viewBox="0 0 512 512" className={className} width={size} height={size} aria-hidden focusable="false">
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="0.35" y2="1">
+          <stop offset="0" stopColor="#14b07a" />
+          <stop offset="1" stopColor="#066a49" />
+        </linearGradient>
+      </defs>
+      <rect width="512" height="512" rx="116" fill={`url(#${gradientId})`} />
+      <path d="M146 366C142 222 232 140 376 136c4 148-86 234-230 230Z" fill="#fff" />
+      <path d="M128 384l46-46" stroke="#fff" strokeWidth="22" strokeLinecap="round" />
+      <path d="M184 328L318 194" stroke="#0a8a5f" strokeWidth="14" strokeLinecap="round" />
+      <circle cx="200" cy="312" r="19" fill="#0a8a5f" />
+      <circle cx="258" cy="254" r="19" fill="#0a8a5f" />
+      <circle cx="316" cy="196" r="19" fill="#0a8a5f" />
+    </svg>
+  );
+}
+
 export function Brand() {
   return (
     <div className="brand">
-      <span className="brand-mark"><Workflow size={21} strokeWidth={2} aria-hidden /></span>
+      <AppMark className="brand-mark" />
       <span className="min-w-0">
         <strong>EWM Orchestrator</strong>
         <small>Eco Waste Management</small>
@@ -98,7 +120,7 @@ export function Section({
             {accessory}
           </div>
         )}
-        <div className={bodyClassName}>{children}</div>
+        <div className={cx('section-body', bodyClassName)}>{children}</div>
         {footer && <p className="section-footer">{footer}</p>}
       </div>
     </section>
