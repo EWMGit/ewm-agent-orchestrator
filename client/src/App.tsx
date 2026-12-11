@@ -3,6 +3,7 @@ import {
   Activity,
   Bot,
   Cpu,
+  Download,
   FolderGit2,
   LogOut,
   Pause,
@@ -19,6 +20,7 @@ import { MissionsPage } from './pages/MissionsPage';
 import { OrchestratorPage } from './pages/OrchestratorPage';
 import type { LogEntry, OllamaHealth, OrchestratorStatus, User } from './types';
 import { Brand, Button, Capsule, stateMeta } from './ui';
+import { useInstallPrompt } from './useInstallPrompt';
 
 type Tab = 'control' | 'orchestrator' | 'findings' | 'agents' | 'missions';
 
@@ -38,6 +40,7 @@ export function App() {
   const [status, setStatus] = useState<OrchestratorStatus | null>(null);
   const [ollama, setOllama] = useState<OllamaHealth | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const { canInstall, install } = useInstallPrompt();
 
   useEffect(() => {
     api
@@ -125,7 +128,6 @@ export function App() {
         <div className="sidebar-brand"><Brand /></div>
 
         <nav aria-label="Sezioni" className="sidebar-nav">
-          <div className="sidebar-nav-label">Workspace</div>
           {navItems.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -140,8 +142,21 @@ export function App() {
           ))}
         </nav>
 
+        {canInstall && (
+          <div className="sidebar-install mt-auto">
+            <Button
+              variant="gray"
+              className="w-full"
+              onClick={() => void install()}
+              icon={<Download className="size-3.5" aria-hidden />}
+            >
+              Installa l’app
+            </Button>
+          </div>
+        )}
+
         {status && meta && (
-          <div className="sidebar-runtime">
+          <div className={canInstall ? 'sidebar-runtime !mt-0' : 'sidebar-runtime'}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[13px] font-semibold text-label">Loop H24</span>
               <Capsule tint={meta.tint} dot live={status.state === 'running'}>{meta.label}</Capsule>
@@ -172,6 +187,17 @@ export function App() {
             <strong className="truncate text-label">{status?.resources.activeModel ?? 'gemma4:26b'}</strong>
           </div>
           <div className="topbar-actions">
+            {canInstall && (
+              <button
+                type="button"
+                onClick={() => void install()}
+                aria-label="Installa l’app"
+                title="Installa l’app"
+                className="toolbar-icon mobile-loop"
+              >
+                <Download className="size-[18px]" aria-hidden />
+              </button>
+            )}
             {status && (
               <button
                 type="button"
