@@ -1,9 +1,9 @@
 // Service worker minimo: rende l'app installabile e apre l'interfaccia anche con rete lenta.
 // Le chiamate /api non vengono mai messe in cache: i dati restano sempre quelli live.
-const CACHE = 'ewm-shell-v1';
+const CACHE = 'ewm-shell-v2';
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icons/icon.svg'])));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icons/icon-192.png'])));
   self.skipWaiting();
 });
 
