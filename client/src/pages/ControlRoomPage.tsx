@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Moon, Pause, Play, RefreshCw, Sun, Zap } from 'lucide-react';
+import { Activity, Cpu, MemoryStick, Moon, Pause, Play, RefreshCw, Sun, Zap } from 'lucide-react';
 import { api } from '../api/client';
 import type { AgentRun, LogEntry, Mission, OllamaHealth, OrchestratorStatus } from '../types';
 import {
   Button,
   Capsule,
   EmptyState,
+  IconTile,
+  Meter,
   PageHeader,
   Section,
   formatTime,
-  tintVar,
   type Tint,
 } from '../ui';
 
@@ -24,82 +25,39 @@ const runStatus: Record<AgentRun['status'], { label: string; tint: Tint }> = {
   failed: { label: 'Fallito', tint: 'red' },
 };
 
-/* ------------------------------------------------------------------ */
-/* Anelli di attività                                                  */
-/* ------------------------------------------------------------------ */
-
-type RingSpec = { pct: number; tint: Tint };
-
-function ActivityRings({ rings, children }: { rings: RingSpec[]; children?: React.ReactNode }) {
-  const size = 216;
-  const stroke = 20;
-  const gap = 3;
-  return (
-    <div className="relative shrink-0" style={{ width: size, height: size }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-hidden>
-        {rings.map((ring, i) => {
-          const r = size / 2 - stroke / 2 - i * (stroke + gap);
-          const c = 2 * Math.PI * r;
-          const pct = Math.max(0, Math.min(1, ring.pct));
-          const color = tintVar[ring.tint];
-          return (
-            <g key={i}>
-              <circle
-                cx={size / 2}
-                cy={size / 2}
-                r={r}
-                fill="none"
-                strokeWidth={stroke}
-                style={{ stroke: `color-mix(in srgb, ${color} 18%, transparent)` }}
-              />
-              <circle
-                className="ring-progress"
-                cx={size / 2}
-                cy={size / 2}
-                r={r}
-                fill="none"
-                strokeWidth={stroke}
-                strokeLinecap="round"
-                strokeDasharray={c}
-                strokeDashoffset={c * (1 - Math.max(pct, 0.004))}
-                style={
-                  {
-                    stroke: color,
-                    transition: 'stroke-dashoffset 0.8s cubic-bezier(0.22, 1, 0.36, 1)',
-                    '--ring-length': `${c}px`,
-                  } as React.CSSProperties
-                }
-              />
-            </g>
-          );
-        })}
-      </svg>
-      {children && <div className="absolute inset-0 flex items-center justify-center">{children}</div>}
-    </div>
-  );
-}
-
-function RingLegend({
-  tint,
+function ResourceMetric({
+  icon: Icon,
   label,
   value,
   unit,
   detail,
+  tint,
+  percent,
+  meterLabel,
 }: {
-  tint: Tint;
+  icon: typeof Cpu;
   label: string;
   value: string;
   unit?: string;
   detail: string;
+  tint: Tint;
+  percent: number;
+  meterLabel: string;
 }) {
   return (
-    <div>
-      <div className="text-[14px] font-medium text-label">{label}</div>
-      <div className="mt-0.5 flex items-baseline gap-1 tabular" style={{ color: tintVar[tint] }}>
-        <span className="text-[30px] leading-none font-semibold tracking-[-0.02em]">{value}</span>
-        {unit && <span className="text-[17px] font-semibold">{unit}</span>}
+    <div className="metric-card">
+      <div className="metric-heading">
+        <IconTile tint={tint} size={34}><Icon className="size-[17px]" strokeWidth={1.9} /></IconTile>
+        <h2>{label}</h2>
       </div>
-      <div className="mt-1 text-[13px] text-label-2">{detail}</div>
+      <p className="metric-value">
+        {value}
+        {unit && <span className="metric-unit">{unit}</span>}
+      </p>
+      <p className="metric-detail">{detail}</p>
+      <div className="mt-auto">
+        <Meter value={percent} tint={tint} label={meterLabel} />
+      </div>
     </div>
   );
 }
@@ -169,7 +127,7 @@ export function ControlRoomPage({
   const ramTint: Tint = ramPct > 80 ? 'red' : 'purple';
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
         title="Control Room"
         subtitle={
@@ -180,7 +138,7 @@ export function ControlRoomPage({
         actions={
           <>
             <Button
-              variant="plain"
+              variant="gray"
               aria-label="Aggiorna"
               title="Aggiorna"
               icon={<RefreshCw className="h-4 w-4" />}
@@ -202,49 +160,47 @@ export function ControlRoomPage({
         }
       />
 
-      {/* Hero: anelli di attività */}
-      <div className="group-inset">
-        <div className="flex flex-col items-center gap-8 p-6 sm:p-8 lg:flex-row lg:items-center lg:gap-12">
-          <ActivityRings
-            rings={[
-              { pct: ramPct / 100, tint: ramTint },
-              { pct: loadPct / 100, tint: 'green' },
-              { pct: speedPct / 100, tint: 'teal' },
-            ]}
+      <div className="space-y-3">
+        <div className="metrics-grid">
+          <ResourceMetric
+            icon={MemoryStick}
+            tint={ramTint}
+            label="Memoria"
+            value={res ? res.hostUsedRamGb.toFixed(1) : '–'}
+            unit={res ? `/ ${res.hostTotalRamGb.toFixed(0)} GB` : undefined}
+            detail={
+              res
+                ? `${res.hostAvailableRamGb.toFixed(1)} GB liberi, minimo ${res.minFreeRamGb} GB`
+                : 'In attesa dei dati'
+            }
+            percent={ramPct}
+            meterLabel="Memoria utilizzata rispetto al totale"
           />
-
-          <div className="grid w-full flex-1 grid-cols-1 gap-6 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
-            <RingLegend
-              tint={ramTint}
-              label="Memoria"
-              value={res ? res.hostUsedRamGb.toFixed(1) : '–'}
-              unit={res ? `/ ${res.hostTotalRamGb.toFixed(0)} GB` : undefined}
-              detail={
-                res
-                  ? `${res.hostAvailableRamGb.toFixed(1)} GB liberi, minimo ${res.minFreeRamGb} GB`
-                  : 'In attesa dei dati'
-              }
-            />
-            <RingLegend
-              tint="green"
-              label="Carico CPU"
-              value={res ? res.hostLoad1m.toFixed(2) : '–'}
-              unit={res ? `/ ${res.maxLoad}` : undefined}
-              detail={res ? `${res.hostLoad5m.toFixed(2)} negli ultimi 5 minuti, ${res.cpuCores} thread` : 'In attesa dei dati'}
-            />
-            <RingLegend
-              tint="teal"
-              label="Velocità"
-              value={lastSpeed > 0 ? lastSpeed.toFixed(1) : '–'}
-              unit={lastSpeed > 0 ? 'tok/s' : undefined}
-              detail={bestSpeed > 0 ? `Ultimo run, il migliore recente è ${bestSpeed.toFixed(1)}` : 'Nessun run misurato'}
-            />
-          </div>
+          <ResourceMetric
+            icon={Cpu}
+            tint="green"
+            label="Carico CPU"
+            value={res ? res.hostLoad1m.toFixed(2) : '–'}
+            unit={res ? `/ ${res.maxLoad}` : undefined}
+            detail={res ? `${res.hostLoad5m.toFixed(2)} negli ultimi 5 minuti, ${res.cpuCores} thread` : 'In attesa dei dati'}
+            percent={loadPct}
+            meterLabel="Carico CPU rispetto al limite"
+          />
+          <ResourceMetric
+            icon={Activity}
+            tint="teal"
+            label="Velocità"
+            value={lastSpeed > 0 ? lastSpeed.toFixed(1) : '–'}
+            unit={lastSpeed > 0 ? 'tok/s' : undefined}
+            detail={bestSpeed > 0 ? `Ultimo run, il migliore recente è ${bestSpeed.toFixed(1)}` : 'Nessun run misurato'}
+            percent={speedPct}
+            meterLabel="Velocità dell’ultimo run rispetto al migliore recente"
+          />
         </div>
 
         {status?.resources.throttleReason && (
           <div
-            className="px-6 py-3 text-[13px] sm:px-8"
+            className="rounded-[12px] px-4 py-3 text-[13px] wrap-anywhere"
             style={{ background: 'color-mix(in srgb, var(--yellow) 12%, transparent)', color: 'var(--label)' }}
           >
             Rallentato: {status.resources.throttleReason}
@@ -252,7 +208,7 @@ export function ControlRoomPage({
         )}
         {status?.lastError && status.state === 'error' && (
           <div
-            className="px-6 py-3 text-[13px] sm:px-8"
+            className="rounded-[12px] px-4 py-3 text-[13px] wrap-anywhere"
             style={{ background: 'color-mix(in srgb, var(--red) 11%, transparent)', color: 'var(--label)' }}
           >
             {status.lastError}
@@ -319,7 +275,6 @@ export function ControlRoomPage({
                 </select>
                 <Button
                   variant="filled"
-                  tint="blue"
                   icon={<Zap className="h-3.5 w-3.5" fill="currentColor" />}
                   onClick={handleManualTrigger}
                   disabled={busyAction}
@@ -335,13 +290,13 @@ export function ControlRoomPage({
       </div>
 
       {/* Log e storico */}
-      <div className="grid grid-cols-1 gap-6 2xl:grid-cols-12">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         <Section
           title="Log in diretta"
-          className="2xl:col-span-5"
+          className="xl:col-span-4"
           accessory={<Capsule tint="green" dot live>Live</Capsule>}
         >
-          <div className="scroll-soft h-[380px] overflow-y-auto py-2">
+          <div className="scroll-soft max-h-[360px] min-h-40 overflow-y-auto py-2">
             {logs.length === 0 ? (
               <EmptyState title="Nessun evento">I messaggi dell’orchestrator compaiono qui in tempo reale.</EmptyState>
             ) : (
@@ -362,13 +317,13 @@ export function ControlRoomPage({
           </div>
         </Section>
 
-        <Section title="Ultimi run" className="2xl:col-span-7">
+        <Section title="Ultimi run" className="xl:col-span-8">
           {runs.length === 0 ? (
             <EmptyState title="Nessun run">Lo storico si riempie appena il loop esegue il primo agente.</EmptyState>
           ) : (
-            <div className="scroll-soft max-h-[380px] overflow-auto">
+            <div className="scroll-soft max-h-[360px] overflow-auto">
               <table className="w-full text-left text-[13px]">
-                <thead className="sticky top-0 bg-elevated text-[12px] text-label-2">
+                <thead className="sticky top-0 bg-tertiary text-[12px] text-label-2">
                   <tr className="shadow-[inset_0_-0.5px_0_var(--separator)]">
                     <th className="px-4 py-2.5 font-medium">Ora</th>
                     <th className="px-3 py-2.5 font-medium">Agente</th>

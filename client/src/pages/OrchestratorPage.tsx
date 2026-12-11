@@ -175,7 +175,7 @@ export function OrchestratorPage() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
         title="AI Orchestrator"
         subtitle="Il tech lead artificiale: legge direttive, commit e finding, poi decide priorità e brief per ogni subagente."
@@ -188,7 +188,7 @@ export function OrchestratorPage() {
               id="orch-mission-select"
               value={selectedMissionId}
               onChange={(e) => setSelectedMissionId(e.target.value)}
-              className="field !w-auto min-w-[180px]"
+              className="field !w-auto min-w-[180px] max-w-full"
             >
               {missions.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -198,7 +198,6 @@ export function OrchestratorPage() {
             </select>
             <Button
               variant="filled"
-              tint="purple"
               onClick={handleReplanNextTurn}
               disabled={busy || !selectedMissionId}
               icon={<RefreshCw className={cx('h-3.5 w-3.5', busy && 'animate-spin')} />}
@@ -326,7 +325,6 @@ export function OrchestratorPage() {
                   <Button
                     type="submit"
                     variant="filled"
-                    tint="blue"
                     disabled={busy || directiveText.trim().length < 4}
                     icon={<ArrowUp className="h-3.5 w-3.5" strokeWidth={2.6} />}
                   >

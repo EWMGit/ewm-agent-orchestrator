@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, ChevronRight, EyeOff, Search, ShieldCheck, Flag, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Clock3, EyeOff, Search, ShieldAlert, ShieldCheck, Flag, XCircle } from 'lucide-react';
 import { api } from '../api/client';
 import type { Finding, FindingStats, Severity, TriageStatus, VerifierStatus } from '../types';
-import { Button, Capsule, EmptyState, PageHeader, Segmented, cx, tintVar, type Tint } from '../ui';
+import { Button, Capsule, EmptyState, IconTile, PageHeader, Segmented, cx, tintVar, type Tint } from '../ui';
 
 const SEVERITY: Record<Severity, { label: string; tint: Tint }> = {
   critical: { label: 'Critico', tint: 'red' },
@@ -26,13 +26,19 @@ const TRIAGE_LABELS: Record<TriageStatus, string> = {
   ignored: 'Ignorato',
 };
 
-function Stat({ label, value, tint }: { label: string; value: number; tint: Tint }) {
+function Stat({ label, value, tint, icon: Icon }: {
+  label: string;
+  value: number;
+  tint: Tint;
+  icon: typeof ShieldCheck;
+}) {
   return (
-    <div className="px-4 py-3.5">
-      <div className="text-[28px] leading-none font-semibold tracking-[-0.02em] tabular" style={{ color: tintVar[tint] }}>
-        {value}
+    <div className="metric-card">
+      <div className="metric-heading">
+        <IconTile tint={tint} size={31}><Icon className="size-4" strokeWidth={1.9} /></IconTile>
+        <span>{label}</span>
       </div>
-      <div className="mt-1.5 text-[13px] text-label-2">{label}</div>
+      <span className="metric-value">{value}</span>
     </div>
   );
 }
@@ -85,23 +91,23 @@ export function FindingsPage() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
         title="Triage finding"
         subtitle="I problemi trovati dai subagenti, filtrati dal verificatore. Decidi tu cosa confermare, risolvere o scartare."
       />
 
       {/* Statistiche */}
-      <div className="group-inset grid grid-cols-2 sm:grid-cols-5 sm:divide-x divide-[var(--separator)]">
-        <Stat label="Verificati" value={stats?.verified ?? 0} tint="green" />
-        <Stat label="Critici o alti aperti" value={(stats?.open_critical ?? 0) + (stats?.open_high ?? 0)} tint="red" />
-        <Stat label="Da verificare" value={stats?.pending ?? 0} tint="orange" />
-        <Stat label="Scartati" value={(stats?.rejected ?? 0) + (stats?.false_positive ?? 0)} tint="gray" />
-        <Stat label="Risolti" value={stats?.resolved ?? 0} tint="blue" />
+      <div className="metrics-grid metrics-grid-compact">
+        <Stat label="Verificati" value={stats?.verified ?? 0} tint="green" icon={ShieldCheck} />
+        <Stat label="Critici o alti aperti" value={(stats?.open_critical ?? 0) + (stats?.open_high ?? 0)} tint="red" icon={ShieldAlert} />
+        <Stat label="Da verificare" value={stats?.pending ?? 0} tint="orange" icon={Clock3} />
+        <Stat label="Scartati" value={(stats?.rejected ?? 0) + (stats?.false_positive ?? 0)} tint="gray" icon={EyeOff} />
+        <Stat label="Risolti" value={stats?.resolved ?? 0} tint="blue" icon={CheckCircle2} />
       </div>
 
       {/* Filtri */}
-      <div className="space-y-3">
+      <div className="group-inset space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-3">
           <Segmented
             label="Stato del verificatore"
@@ -114,7 +120,7 @@ export function FindingsPage() {
               { value: 'all', label: 'Tutti' },
             ]}
           />
-          <div className="relative min-w-[220px] flex-1">
+          <div className="relative min-w-[min(220px,100%)] flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-label-2" />
             <input
               type="search"

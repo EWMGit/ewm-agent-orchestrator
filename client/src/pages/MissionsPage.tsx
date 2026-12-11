@@ -142,7 +142,7 @@ export function MissionsPage() {
   const selectedMission = missions.find((m) => m.id === selectedMissionId) ?? null;
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-6">
       <PageHeader
         title="Missioni e limiti"
         subtitle="I repository che gli agenti analizzano e quanta macchina possono usare, di giorno e di notte."
@@ -213,7 +213,7 @@ export function MissionsPage() {
               />
             </div>
             <div className="flex justify-end px-4 py-3 shadow-[inset_0_0.5px_0_var(--separator)]">
-              <Button type="submit" variant="filled" tint="blue">
+              <Button type="submit" variant="filled">
                 Crea missione
               </Button>
             </div>
@@ -231,7 +231,7 @@ export function MissionsPage() {
               onClick={() => setSelectedMissionId(m.id)}
               className={cx(
                 'group-inset cursor-pointer p-4 transition-shadow',
-                selected && '!shadow-[0_0_0_2px_var(--blue)]'
+                selected && '!shadow-[0_0_0_2px_var(--brand)]'
               )}
             >
               <div className="flex items-start gap-3">
@@ -346,7 +346,7 @@ export function MissionsPage() {
               <h2 className="text-[22px] font-bold tracking-[-0.02em] text-label">Limiti di risorse</h2>
               <p className="mt-0.5 text-[14px] text-label-2">Server i7-7700 con 62 GB di RAM.</p>
             </div>
-            <Button type="submit" variant="filled" tint="blue" disabled={savingSettings}>
+            <Button type="submit" variant="filled" disabled={savingSettings}>
               {savingSettings ? 'Salvataggio…' : 'Salva profilo'}
             </Button>
           </div>
