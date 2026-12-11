@@ -561,7 +561,7 @@ export class OrchestratorEngine {
       const prioritizedUnits: WorkUnit[] = [];
       const seenKeys = new Set<string>();
       const pushUnit = (u: WorkUnit) => {
-        if (!seenKeys.has(u.unit_key) && prioritizedUnits.length < 45) {
+        if (!seenKeys.has(u.unit_key) && prioritizedUnits.length < 24) {
           seenKeys.add(u.unit_key);
           prioritizedUnits.push(u);
         }
