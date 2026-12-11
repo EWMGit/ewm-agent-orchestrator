@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { Bot, Lock, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Bot, ShieldCheck } from 'lucide-react';
 import { api } from '../api/client';
 import type { User } from '../types';
+import { IconTile } from '../ui';
 
 export function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
   const [email, setEmail] = useState('admin@ecowastemanagement.it');
@@ -24,62 +25,89 @@ export function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-950 px-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/90 p-8 shadow-2xl">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-            <Bot className="h-6 w-6" />
-          </div>
-          <div>
-            <h1 className="text-xl font-semibold text-white">EWM Agent Orchestrator</h1>
-            <p className="text-xs text-slate-400">Control Room Multi-Agente H24 • Sola Lettura</p>
-          </div>
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden px-5">
+      {/* Bagliore morbido dietro alla scheda */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute top-1/2 left-1/2 h-[620px] w-[620px] -translate-x-1/2 -translate-y-[58%] rounded-full opacity-60 blur-[90px]"
+        style={{
+          background:
+            'conic-gradient(from 200deg, color-mix(in srgb, var(--indigo) 45%, transparent), color-mix(in srgb, var(--teal) 35%, transparent), color-mix(in srgb, var(--purple) 35%, transparent), color-mix(in srgb, var(--indigo) 45%, transparent))',
+        }}
+      />
+
+      <div className="relative w-full max-w-[380px]">
+        <div className="mb-8 flex flex-col items-center text-center">
+          <IconTile tint="indigo" size={72}>
+            <Bot className="h-10 w-10" strokeWidth={1.9} />
+          </IconTile>
+          <h1 className="mt-5 text-[28px] leading-tight font-bold tracking-[-0.025em] text-label">EWM Orchestrator</h1>
+          <p className="mt-1 text-[15px] text-label-2">Accedi alla Control Room dei tuoi agenti.</p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Email</label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Password</label>
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
-              placeholder="••••••••••••"
-            />
+          <div className="group-inset rows-inset">
+            <div className="flex items-center gap-3 px-4">
+              <label htmlFor="login-email" className="w-[76px] shrink-0 text-[15px] text-label">
+                Email
+              </label>
+              <input
+                id="login-email"
+                type="email"
+                required
+                autoComplete="username"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="min-w-0 flex-1 bg-transparent py-3 text-[15px] text-label outline-none"
+              />
+            </div>
+            <div className="flex items-center gap-3 px-4">
+              <label htmlFor="login-password" className="w-[76px] shrink-0 text-[15px] text-label">
+                Password
+              </label>
+              <input
+                id="login-password"
+                type="password"
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Obbligatoria"
+                className="min-w-0 flex-1 bg-transparent py-3 text-[15px] text-label outline-none placeholder:text-label-3"
+              />
+            </div>
           </div>
 
           {error && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            <p role="alert" className="px-4 text-[13px]" style={{ color: 'var(--red)' }}>
               {error}
-            </div>
+            </p>
           )}
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-white transition cursor-pointer"
+            className="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-[12px] text-[16px] font-semibold text-white transition hover:brightness-110 active:brightness-95 disabled:opacity-50"
+            style={{ background: 'var(--blue)' }}
           >
-            <Lock className="h-4 w-4" />
-            {loading ? 'Verifica in corso...' : 'Accedi alla Control Room'}
+            {loading ? (
+              <>
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+                Verifica in corso…
+              </>
+            ) : (
+              <>
+                Accedi
+                <ArrowRight className="h-[18px] w-[18px]" />
+              </>
+            )}
           </button>
         </form>
 
-        <div className="mt-6 flex items-center gap-2 text-[11px] text-slate-500">
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-500/70" />
-          <span>Sessione protetta con cookie HTTP-only su rete privata Coolify.</span>
-        </div>
+        <p className="mt-8 flex items-center justify-center gap-1.5 text-[12px] text-label-2">
+          <ShieldCheck className="h-3.5 w-3.5" />
+          Sessione protetta con cookie HTTP-only sulla rete privata Coolify.
+        </p>
       </div>
     </div>
   );
