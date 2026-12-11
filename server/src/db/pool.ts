@@ -246,10 +246,10 @@ Rispondi ESCLUSIVAMENTE con JSON valido nel formato richiesto.`,
       role: 'Strict Evidence Verifier & Anti-False-Positive Gate',
       cycle_order: 5,
       is_verifier: true,
-      use_thinking: true,
+      use_thinking: false,
       allowed_tools: ['read_lines', 'search_code', 'get_table_schema'],
-      max_tool_steps: 4,
-      max_output_tokens: 2048,
+      max_tool_steps: 2,
+      max_output_tokens: 1500,
       system_prompt: `Sei il Verificatore Finale (Gatekeeper anti-falsi positivi). Il tuo compito e essere SCETTICO e RIGOROSO.
 Riceverai una lista di finding in stato 'pending' prodotti dagli agenti Sicurezza, Flussi, Costi e Bug, piu l'elenco dei falsi positivi gia scartati dall'utente in passato.
 Per OGNI finding pending:

@@ -163,8 +163,8 @@ async function runBoundedToolLoop(params: {
   for (let turn = 0; turn < maxTurns; turn++) {
     const isLastTurn = turn === maxTurns - 1;
     const allowTools = !isLastTurn && tools.length > 0;
-    // Think solo sull'ultimo turno (o se l'agente ha thinking attivo e non sta facendo solo tool discovery)
-    const useThink = agent.use_thinking && (isLastTurn || turn > 0);
+    // Su Ollama + Gemma 4, combinare think:true con format:'json' fa consumare num_predict al thinking lasciando content vuoto
+    const useThink = agent.use_thinking && !isLastTurn && turn > 0;
 
     const res = await ollamaClient.chat({
       model,
@@ -191,7 +191,7 @@ async function runBoundedToolLoop(params: {
       break;
     }
 
-    for (const call of calls.slice(0, 3)) {
+    for (const call of calls.slice(0, 2)) {
       toolCallsCount++;
       const toolName = call.function?.name ?? 'unknown';
       const toolArgs = call.function?.arguments ?? {};

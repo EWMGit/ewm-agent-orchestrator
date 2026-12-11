@@ -344,12 +344,12 @@ export class OrchestratorEngine {
             AND verifier_status = 'pending'
             AND verify_attempts < $2
           ORDER BY first_seen_at ASC
-          LIMIT 6
+          LIMIT 2
           `,
           [mission.id, MAX_VERIFY_ATTEMPTS]
         );
         const forceVerify =
-          manualJob?.agentId === verifier.id || pendingRes.rows.length >= 4;
+          manualJob?.agentId === verifier.id || pendingRes.rows.length >= 2;
 
         if (forceVerify && pendingRes.rows.length > 0) {
           await this.runVerifierStage(
@@ -392,7 +392,7 @@ export class OrchestratorEngine {
                 AND verifier_status = 'pending'
                 AND verify_attempts < $2
               ORDER BY first_seen_at ASC
-              LIMIT 6
+              LIMIT 2
               `,
               [mission.id, MAX_VERIFY_ATTEMPTS]
             );
