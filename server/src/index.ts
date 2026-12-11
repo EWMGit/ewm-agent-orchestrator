@@ -14,6 +14,7 @@ import { authRouter } from './routes/auth.js';
 import { controlRouter } from './routes/control.js';
 import { findingsRouter } from './routes/findings.js';
 import { missionsRouter } from './routes/missions.js';
+import { orchestratorRouter } from './routes/orchestrator.js';
 import { runsRouter } from './routes/runs.js';
 import { registerCodebaseTools } from './tools/codebaseTools.js';
 
@@ -57,6 +58,7 @@ async function bootstrap(): Promise<void> {
 
   // Protected API routes
   app.use('/api/control', requireAuth, controlRouter);
+  app.use('/api/orchestrator', requireAuth, orchestratorRouter);
   app.use('/api/missions', requireAuth, missionsRouter);
   app.use('/api/agents', requireAuth, agentsRouter);
   app.use('/api/findings', requireAuth, findingsRouter);

@@ -30,8 +30,9 @@ const createAgentSchema = z.object({
   system_prompt: z.string().min(10),
   model_override: z.string().max(120).nullable().optional().default(null),
   use_thinking: z.boolean().optional().default(false),
-  cycle_order: z.coerce.number().int().min(1).max(99).default(5),
+  cycle_order: z.coerce.number().int().min(0).max(99).default(5),
   is_verifier: z.boolean().optional().default(false),
+  is_orchestrator: z.boolean().optional().default(false),
   enabled: z.boolean().optional().default(true),
   allowed_tools: z.array(z.string()).default(['read_lines', 'search_code', 'get_table_schema']),
   max_tool_steps: z.coerce.number().int().min(0).max(12).default(3),
@@ -51,10 +52,10 @@ agentsRouter.post('/', async (req, res) => {
     `
     INSERT INTO agents (
       mission_id, name, slug, role, system_prompt, model_override,
-      use_thinking, cycle_order, is_verifier, enabled, allowed_tools,
+      use_thinking, cycle_order, is_verifier, is_orchestrator, enabled, allowed_tools,
       max_tool_steps, max_output_tokens
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14)
     RETURNING *
     `,
     [
@@ -67,6 +68,7 @@ agentsRouter.post('/', async (req, res) => {
       d.use_thinking,
       d.cycle_order,
       d.is_verifier,
+      d.is_orchestrator,
       d.enabled,
       JSON.stringify(d.allowed_tools),
       d.max_tool_steps,
@@ -82,8 +84,9 @@ const updateAgentSchema = z.object({
   system_prompt: z.string().min(10).optional(),
   model_override: z.string().max(120).nullable().optional(),
   use_thinking: z.boolean().optional(),
-  cycle_order: z.coerce.number().int().min(1).max(99).optional(),
+  cycle_order: z.coerce.number().int().min(0).max(99).optional(),
   is_verifier: z.boolean().optional(),
+  is_orchestrator: z.boolean().optional(),
   enabled: z.boolean().optional(),
   allowed_tools: z.array(z.string()).optional(),
   max_tool_steps: z.coerce.number().int().min(0).max(12).optional(),

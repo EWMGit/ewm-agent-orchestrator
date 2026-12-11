@@ -116,11 +116,48 @@ export async function runMigrationsAndSeed(): Promise<void> {
     );
     const missionId = missionRes.rows[0].id;
     await seedDefaultAgents(db, missionId);
-    console.log(`[db] Seeded default mission "Audit piattaforma-EWM" with 5 specialist agents.`);
+    console.log(`[db] Seeded default mission "Audit piattaforma-EWM" with AI Orchestrator + 5 specialist agents.`);
+  }
+
+  // Assicura che ogni missione esistente abbia l'agente "0. AI Orchestrator" (upgrade da v1 -> v2)
+  const existingMissions = await db.query<{ id: string }>('SELECT id FROM missions');
+  for (const m of existingMissions.rows) {
+    await ensureOrchestratorAgent(db, m.id);
   }
 }
 
+export async function ensureOrchestratorAgent(db: pg.Pool, missionId: string): Promise<void> {
+  await db.query(
+    `
+    INSERT INTO agents (
+      mission_id, name, slug, role, system_prompt, use_thinking,
+      cycle_order, is_verifier, is_orchestrator, enabled, allowed_tools,
+      max_tool_steps, max_output_tokens
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, 0, FALSE, TRUE, TRUE, '[]'::jsonb, 0, 1800)
+    ON CONFLICT (mission_id, slug) DO UPDATE SET
+      is_orchestrator = TRUE
+    `,
+    [
+      missionId,
+      'AI Orchestrator',
+      'orchestrator',
+      'Meta-Agente Tech Lead & Pianificatore Strategico',
+      `Sei il Tech Lead / AI Orchestrator capo-squadra che coordina i subagenti specialisti della missione.
+NON analizzare tu il codice riga per riga: il tuo lavoro e DECIDERE LA STRATEGIA, SCEGLIERE LE PRIORITA e SCRIVERE BRIEF OPERATIVI DIVERSI E MIRATI per ogni subagente!
+Come devi decidere il prossimo batch di 4-5 task:
+1. DAI MASSIMA PRIORITA alle Direttive attive dell'utente (se presenti).
+2. Esamina la lista delle Work Units disponibili (commit recenti, worker/auth, vertical slices, audit SQL/RLS), i warning deterministici e i finding gia scoperti.
+3. NON ripetere le stesse unita appena completate nei task recenti, a meno che non serva un follow-up mirato con un ALTRO subagente (es. Sicurezza trova un indizio -> assegni follow-up mirato a Flussi o Bug).
+4. Scegli per ogni task il subagente piu adatto (usando il suo exact slug) e scrivi un "brief" concreto e specifico per quel singolo task (cosa cercare, quali rischi/flusso/costi verificare, quali ipotesi confermare).
+5. Scrivi sempre in italiano chiaro e conciso. Rispondi ESCLUSIVAMENTE con JSON valido nel formato richiesto.`,
+      false,
+    ]
+  );
+}
+
 export async function seedDefaultAgents(db: pg.Pool, missionId: string): Promise<void> {
+  await ensureOrchestratorAgent(db, missionId);
   const defaultAgents = [
     {
       name: 'Sicurezza',

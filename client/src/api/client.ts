@@ -6,7 +6,10 @@ import type {
   LogEntry,
   Mission,
   OllamaHealth,
+  OrchestratorDirective,
+  OrchestratorPlan,
   OrchestratorStatus,
+  OrchestratorTask,
   SystemSettings,
   ToolInfo,
   TriageStatus,
@@ -122,4 +125,42 @@ export const api = {
 
   // Runs
   getRuns: (limit = 40) => request<{ runs: AgentRun[] }>(`/api/runs?limit=${limit}`),
+
+  // AI Orchestrator (Planner, Direttive, Coda Task dinamici)
+  getOrchestratorOverview: (missionId?: string) =>
+    request<{
+      mission_id: string | null;
+      directives: OrchestratorDirective[];
+      plans: OrchestratorPlan[];
+      tasks: OrchestratorTask[];
+    }>(
+      missionId
+        ? `/api/orchestrator/overview?mission_id=${encodeURIComponent(missionId)}`
+        : '/api/orchestrator/overview'
+    ),
+  createDirective: (payload: {
+    mission_id: string;
+    directive_text: string;
+    priority: 'high' | 'normal';
+    replan_now?: boolean;
+    cancel_pending_queue?: boolean;
+  }) =>
+    request<{ directive: OrchestratorDirective }>('/api/orchestrator/directives', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDirective: (id: string, patch: Partial<OrchestratorDirective>) =>
+    request<{ directive: OrchestratorDirective }>(`/api/orchestrator/directives/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteDirective: (id: string) =>
+    request<{ ok: boolean }>(`/api/orchestrator/directives/${id}`, { method: 'DELETE' }),
+  replanOrchestrator: (mission_id: string, cancel_pending_queue = true) =>
+    request<{ ok: boolean }>('/api/orchestrator/replan', {
+      method: 'POST',
+      body: JSON.stringify({ mission_id, cancel_pending_queue }),
+    }),
+  cancelTask: (id: string) =>
+    request<{ ok: boolean }>(`/api/orchestrator/tasks/${id}`, { method: 'DELETE' }),
 };

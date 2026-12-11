@@ -7,7 +7,9 @@ import type {
   Agent,
   Finding,
   Mission,
+  OrchestratorDirective,
   OrchestratorStatus,
+  OrchestratorTask,
   SystemSettings,
   TriggerType,
   WorkUnit,
@@ -15,7 +17,12 @@ import type {
 import { eventBus } from './eventBus.js';
 import { computeFindingFingerprint } from './fingerprint.js';
 import { evaluateResources } from './resourceGuard.js';
-import { normalizeSeverity, runSpecialistAgent, runVerifierAgent } from './runner.js';
+import {
+  normalizeSeverity,
+  runOrchestratorPlanner,
+  runSpecialistAgent,
+  runVerifierAgent,
+} from './runner.js';
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -36,6 +43,7 @@ export class OrchestratorEngine {
   private lastError: string | null = null;
 
   private manualQueue: Array<{ missionId: string; agentId?: string; workUnitId?: string }> = [];
+  private replanRequestedMissions = new Set<string>();
 
   constructor() {
     this.adapters.set(gitCodebaseAdapter.type, gitCodebaseAdapter);
@@ -76,8 +84,8 @@ export class OrchestratorEngine {
     if (this.running) return;
     this.running = true;
 
-    // Crash recovery: chiude eventuali run orfani rimasti 'running' da un riavvio precedente
     const db = getPool();
+    // Crash recovery: chiude eventuali run orfani e ripristina task 'running' rimasti appesi
     const recovered = await db.query(
       `
       UPDATE agent_runs
@@ -88,11 +96,14 @@ export class OrchestratorEngine {
       RETURNING id
       `
     );
+    await db.query(
+      `UPDATE orchestrator_tasks SET status = 'queued', started_at = NULL WHERE status = 'running'`
+    );
     if (recovered.rowCount && recovered.rowCount > 0) {
       eventBus.log('warn', `Crash recovery: chiusi ${recovered.rowCount} run orfani.`);
     }
 
-    eventBus.log('info', 'Orchestrator avviato. Loop H24 pronto.');
+    eventBus.log('info', 'AI Orchestrator avviato. Loop H24 pronto.');
     void this.loop();
   }
 
@@ -128,6 +139,18 @@ export class OrchestratorEngine {
     eventBus.log('info', `Run manuale accodato (missione ${missionId.slice(0, 8)}).`);
   }
 
+  public async requestReplan(missionId: string, cancelPendingQueue = false): Promise<void> {
+    if (cancelPendingQueue) {
+      const db = getPool();
+      await db.query(
+        `UPDATE orchestrator_tasks SET status = 'cancelled', finished_at = NOW() WHERE mission_id = $1 AND status = 'queued'`,
+        [missionId]
+      );
+    }
+    this.replanRequestedMissions.add(missionId);
+    eventBus.log('info', `Ripianificazione AI Orchestrator richiesta per missione ${missionId.slice(0, 8)}.`);
+  }
+
   public async syncMissionNow(missionId: string): Promise<{ cursor: string; unitsCount: number }> {
     const db = getPool();
     const res = await db.query<Mission>('SELECT * FROM missions WHERE id = $1', [missionId]);
@@ -157,7 +180,8 @@ export class OrchestratorEngine {
     const discovered = await adapter.discoverWorkUnits(mission);
     if (syncRes.commitDiffUnit) {
       discovered.unshift(syncRes.commitDiffUnit);
-      eventBus.log('info', `Fast-track commit rilevato: ${syncRes.commitDiffUnit.title}`);
+      this.replanRequestedMissions.add(mission.id);
+      eventBus.log('info', `Fast-track commit rilevato: ${syncRes.commitDiffUnit.title} — AI Orchestrator ripianifichera.`);
     }
 
     for (const unit of discovered) {
@@ -278,7 +302,6 @@ export class OrchestratorEngine {
     }
     if (shouldPoll) this.lastGitPollAt = now;
 
-    // Seleziona il prossimo step del ciclo 1->2->3->4->5
     for (const mission of missionsRes.rows) {
       const agentsRes = await db.query<Agent>(
         'SELECT * FROM agents WHERE mission_id = $1 AND enabled = TRUE ORDER BY cycle_order ASC',
@@ -287,10 +310,11 @@ export class OrchestratorEngine {
       const agents = agentsRes.rows;
       if (agents.length === 0) continue;
 
-      const specialists = agents.filter((a) => !a.is_verifier);
+      const orchestratorAgent = agents.find((a) => a.is_orchestrator);
       const verifier = agents.find((a) => a.is_verifier);
+      const specialists = agents.filter((a) => !a.is_verifier && !a.is_orchestrator);
 
-      // 1. Verifica se c'e una richiesta manuale diretta al Verificatore o ci sono >= 4 finding pending
+      // 1. Se ci sono >= 4 finding pending (o richiesta manuale al Verificatore), esegui subito Stage 5 Verificatore
       if (verifier && (!manualJob?.agentId || manualJob.agentId === verifier.id)) {
         const pendingRes = await db.query<Finding>(
           `
@@ -318,7 +342,82 @@ export class OrchestratorEngine {
 
       if (specialists.length === 0) continue;
 
-      // 2. Seleziona la prossima Work Unit (priorita: commit_diff -> ciclo in corso -> meno recente)
+      // 2. MODALITA AI ORCHESTRATOR (quando l'agente 0. AI Orchestrator e attivo e non c'e override manuale su un altro agente)
+      if (orchestratorAgent && (!manualJob?.agentId || manualJob.agentId === orchestratorAgent.id)) {
+        const queuedTaskRes = await db.query<OrchestratorTask>(
+          `
+          SELECT * FROM orchestrator_tasks
+          WHERE mission_id = $1 AND status = 'queued'
+          ORDER BY priority DESC, created_at ASC
+          LIMIT 1
+          `,
+          [mission.id]
+        );
+
+        const needsReplan =
+          manualJob?.agentId === orchestratorAgent.id ||
+          this.replanRequestedMissions.has(mission.id) ||
+          queuedTaskRes.rows.length === 0;
+
+        if (needsReplan) {
+          // Prima di ripianificare, se ci sono finding pending dal batch precedente, falli validare al Verificatore!
+          if (verifier && !manualJob?.agentId) {
+            const pendingRes = await db.query<Finding>(
+              `SELECT * FROM findings WHERE mission_id = $1 AND verifier_status = 'pending' ORDER BY first_seen_at ASC LIMIT 6`,
+              [mission.id]
+            );
+            if (pendingRes.rows.length > 0) {
+              await this.runVerifierStage(mission, verifier, pendingRes.rows, settings, 'sweep');
+              return true;
+            }
+          }
+
+          this.replanRequestedMissions.delete(mission.id);
+          await this.runOrchestratorPlanningStage(
+            mission,
+            orchestratorAgent,
+            specialists,
+            settings,
+            manualJob ? 'manual' : 'sweep'
+          );
+          return true;
+        }
+
+        // Esegui il prossimo task pianificato dall'AI Orchestrator!
+        const nextTask = queuedTaskRes.rows[0];
+        if (nextTask) {
+          const assignedAgent =
+            specialists.find((a) => a.id === nextTask.agent_id) ?? specialists[0];
+          const unitRes = nextTask.work_unit_id
+            ? await db.query<WorkUnit>('SELECT * FROM work_units WHERE id = $1', [
+                nextTask.work_unit_id,
+              ])
+            : await db.query<WorkUnit>(
+                'SELECT * FROM work_units WHERE mission_id = $1 ORDER BY last_analyzed_at ASC NULLS FIRST LIMIT 1',
+                [mission.id]
+              );
+          const unit = unitRes.rows[0];
+          if (!unit) {
+            await db.query(
+              `UPDATE orchestrator_tasks SET status = 'cancelled', result_summary = 'Work unit non trovata', finished_at = NOW() WHERE id = $1`,
+              [nextTask.id]
+            );
+            return true;
+          }
+
+          await this.runSpecialistStage(
+            mission,
+            assignedAgent,
+            unit,
+            settings,
+            manualJob ? 'manual' : unit.unit_type === 'commit_diff' ? 'commit' : 'sweep',
+            nextTask
+          );
+          return true;
+        }
+      }
+
+      // 3. Fallback deterministico (se 0. AI Orchestrator e spento o esecuzione manuale diretta su uno specialista)
       const maxSpecialistOrder = specialists[specialists.length - 1].cycle_order;
       const unitRes = manualJob?.workUnitId
         ? await db.query<WorkUnit>(
@@ -343,19 +442,7 @@ export class OrchestratorEngine {
       const unit = unitRes.rows[0];
       if (!unit) continue;
 
-      // Se la unit ha completato tutti gli specialisti (1..4), verifica prima eventuali pending rimasti
       if (!manualJob?.agentId && unit.last_agent_order >= maxSpecialistOrder) {
-        if (verifier) {
-          const pendingRes = await db.query<Finding>(
-            `SELECT * FROM findings WHERE mission_id = $1 AND verifier_status = 'pending' ORDER BY first_seen_at ASC LIMIT 6`,
-            [mission.id]
-          );
-          if (pendingRes.rows.length > 0) {
-            await this.runVerifierStage(mission, verifier, pendingRes.rows, settings, 'sweep');
-            return true;
-          }
-        }
-        // Riavvia un nuovo giro profondo sulla unit piu vecchia
         await db.query('UPDATE work_units SET last_agent_order = 0 WHERE id = $1', [unit.id]);
         unit.last_agent_order = 0;
       }
@@ -370,30 +457,307 @@ export class OrchestratorEngine {
           ? 'commit'
           : 'sweep';
 
-      await this.runSpecialistStage(mission, nextAgent, unit, settings, trigger);
-
-      // Se era l'ultimo specialista della unit e ci sono finding pending, lo step successivo li passera al Verificatore (stage 5)
-      if (nextAgent.cycle_order >= maxSpecialistOrder && verifier) {
-        const pendingCount = await db.query<{ count: string }>(
-          `SELECT COUNT(*)::text AS count FROM findings WHERE mission_id = $1 AND verifier_status = 'pending'`,
-          [mission.id]
-        );
-        if (Number(pendingCount.rows[0]?.count ?? 0) > 0) {
-          const pendingBatch = await db.query<Finding>(
-            `SELECT * FROM findings WHERE mission_id = $1 AND verifier_status = 'pending' ORDER BY first_seen_at ASC LIMIT 6`,
-            [mission.id]
-          );
-          const refreshed = await this.getSettings();
-          if (!refreshed.paused) {
-            await this.runVerifierStage(mission, verifier, pendingBatch.rows, refreshed, trigger);
-          }
-        }
-      }
-
+      await this.runSpecialistStage(mission, nextAgent, unit, settings, trigger, null);
       return true;
     }
 
     return false;
+  }
+
+  /**
+   * Stadio 0: vero AI Orchestrator (Tech Lead / Planner AI).
+   * Decide quali Work Units investigare e con quale subagente + brief specifico diverso ogni volta.
+   */
+  private async runOrchestratorPlanningStage(
+    mission: Mission,
+    orchestratorAgent: Agent,
+    specialists: Agent[],
+    settings: SystemSettings,
+    trigger: TriggerType
+  ): Promise<void> {
+    const db = getPool();
+    const adapter = this.adapters.get(mission.adapter_type);
+    const resources = evaluateResources(settings);
+    const model = orchestratorAgent.model_override?.trim() || resources.activeModel;
+
+    const runRes = await db.query<{ id: string }>(
+      `
+      INSERT INTO agent_runs (mission_id, agent_id, trigger_type, target_label, status, model_used)
+      VALUES ($1, $2, $3, $4, 'running', $5)
+      RETURNING id
+      `,
+      [mission.id, orchestratorAgent.id, trigger, 'Pianificazione strategica batch', model]
+    );
+    const runId = runRes.rows[0].id;
+
+    this.state = 'running';
+    this.currentRunId = runId;
+    this.currentMissionName = mission.name;
+    this.currentAgentName = `0. ${orchestratorAgent.name}`;
+    this.currentUnitTitle = 'Decisione strategia & assegnazione brief ai subagenti';
+    this.lastActivity = `AI Orchestrator sta pianificando il prossimo batch (${model}, ${resources.activeThreads} thread)`;
+    this.lastError = null;
+    eventBus.log('info', this.lastActivity);
+    await this.broadcastStatus();
+
+    try {
+      const [directivesRes, allUnitsRes, recentTasksRes, recentFindingsRes, lastPlanRes] =
+        await Promise.all([
+          db.query<OrchestratorDirective>(
+            `SELECT * FROM orchestrator_directives WHERE mission_id = $1 AND active = TRUE ORDER BY CASE WHEN priority = 'high' THEN 0 ELSE 1 END, created_at DESC LIMIT 8`,
+            [mission.id]
+          ),
+          db.query<WorkUnit>(
+            `SELECT * FROM work_units WHERE mission_id = $1 ORDER BY CASE WHEN unit_type = 'commit_diff' THEN 0 WHEN unit_type = 'worker' THEN 1 ELSE 2 END, last_analyzed_at ASC NULLS FIRST, unit_key ASC`,
+            [mission.id]
+          ),
+          db.query<{
+            agent_slug: string;
+            unit_key: string | null;
+            title: string;
+            status: string;
+            result_summary: string | null;
+          }>(
+            `
+            SELECT a.slug AS agent_slug, w.unit_key, t.title, t.status, t.result_summary
+            FROM orchestrator_tasks t
+            LEFT JOIN agents a ON a.id = t.agent_id
+            LEFT JOIN work_units w ON w.id = t.work_unit_id
+            WHERE t.mission_id = $1 AND t.status IN ('completed', 'failed')
+            ORDER BY t.finished_at DESC NULLS LAST
+            LIMIT 15
+            `,
+            [mission.id]
+          ),
+          db.query<Finding>(
+            `
+            SELECT id, category, severity, title, target_ref, verifier_status, triage_status
+            FROM findings
+            WHERE mission_id = $1
+            ORDER BY last_seen_at DESC
+            LIMIT 15
+            `,
+            [mission.id]
+          ),
+          db.query<{ strategic_summary: string }>(
+            `SELECT strategic_summary FROM orchestrator_plans WHERE mission_id = $1 ORDER BY created_at DESC LIMIT 1`,
+            [mission.id]
+          ),
+        ]);
+
+      const directives = directivesRes.rows;
+      const allUnits = allUnitsRes.rows;
+
+      // Estrae parole chiave dalle direttive utente per assicurarsi che le unit corrispondenti siano nel pool candidato!
+      const directiveTokens = directives
+        .flatMap((d) =>
+          d.directive_text
+            .toLowerCase()
+            .replace(/[^a-z0-9àèéìòù_-]+/g, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length >= 4)
+        );
+
+      const prioritizedUnits: WorkUnit[] = [];
+      const seenKeys = new Set<string>();
+      const pushUnit = (u: WorkUnit) => {
+        if (!seenKeys.has(u.unit_key) && prioritizedUnits.length < 45) {
+          seenKeys.add(u.unit_key);
+          prioritizedUnits.push(u);
+        }
+      };
+
+      // 1. Commit diff & worker critici + audit SQL
+      for (const u of allUnits) {
+        if (u.unit_type === 'commit_diff' || u.unit_type === 'worker') pushUnit(u);
+      }
+      // 2. Unit che matchano le direttive dell'utente
+      if (directiveTokens.length > 0) {
+        for (const u of allUnits) {
+          const hay = `${u.unit_key} ${u.title} ${JSON.stringify(u.metadata_json)}`.toLowerCase();
+          if (directiveTokens.some((tok) => hay.includes(tok))) {
+            pushUnit(u);
+          }
+        }
+      }
+      // 3. Slice con piu file/tabelle mai analizzate o meno recenti (ruotando per coprire tutta la codebase)
+      const remainingSorted = [...allUnits].sort((a, b) => {
+        const aTime = a.last_analyzed_at ? new Date(a.last_analyzed_at).getTime() : 0;
+        const bTime = b.last_analyzed_at ? new Date(b.last_analyzed_at).getTime() : 0;
+        if (aTime !== bTime) return aTime - bTime;
+        const aFiles = Array.isArray(a.metadata_json.files) ? a.metadata_json.files.length : 0;
+        const bFiles = Array.isArray(b.metadata_json.files) ? b.metadata_json.files.length : 0;
+        return bFiles - aFiles;
+      });
+      for (const u of remainingSorted) {
+        pushUnit(u);
+      }
+
+      const compiledSchema = adapter?.getCompiledSqlSchema
+        ? await adapter.getCompiledSqlSchema(mission)
+        : null;
+
+      const { plan, metrics } = await runOrchestratorPlanner({
+        orchestratorAgent,
+        model,
+        missionName: mission.name,
+        missionDescription: mission.description,
+        directives: directives.map((d) => ({
+          directive_text: d.directive_text,
+          priority: d.priority,
+        })),
+        specialists: specialists.map((s) => ({ slug: s.slug, name: s.name, role: s.role })),
+        candidateUnits: prioritizedUnits.map((u) => ({
+          unit_key: u.unit_key,
+          unit_type: u.unit_type,
+          title: u.title,
+          last_agent_order: u.last_agent_order,
+          last_analyzed_at: u.last_analyzed_at,
+          files_count: Array.isArray(u.metadata_json.files) ? u.metadata_json.files.length : 0,
+          tables: Array.isArray(u.metadata_json.tables)
+            ? (u.metadata_json.tables as string[])
+            : [],
+        })),
+        recentTasks: recentTasksRes.rows,
+        recentFindings: recentFindingsRes.rows,
+        lastPlanSummary: lastPlanRes.rows[0]?.strategic_summary ?? null,
+        sqlWarnings: compiledSchema?.warnings ?? [],
+        resources,
+      });
+
+      const unitByKey = new Map(allUnits.map((u) => [u.unit_key, u]));
+      const specialistBySlug = new Map(specialists.map((s) => [s.slug.toLowerCase(), s]));
+
+      const strategicSummary =
+        plan?.strategic_summary ??
+        'Piano fallback automatico: selezione delle unita prioritarie non ancora analizzate.';
+      const focusAreas = plan?.focus_areas ?? [];
+
+      const planInsert = await db.query<{ id: string }>(
+        `
+        INSERT INTO orchestrator_plans (mission_id, run_id, strategic_summary, focus_areas_json, tasks_created)
+        VALUES ($1, $2, $3, $4::jsonb, 0)
+        RETURNING id
+        `,
+        [mission.id, runId, strategicSummary, JSON.stringify(focusAreas)]
+      );
+      const planId = planInsert.rows[0].id;
+
+      let createdTasks = 0;
+      const plannedItems = plan?.tasks ?? [];
+      for (const item of plannedItems) {
+        const agent = specialistBySlug.get(item.agent_slug.toLowerCase()) ?? specialists[0];
+        const unit =
+          unitByKey.get(item.unit_key) ??
+          allUnits.find((u) => u.unit_key.includes(item.unit_key) || item.unit_key.includes(u.unit_key)) ??
+          prioritizedUnits[createdTasks % Math.max(1, prioritizedUnits.length)];
+        if (!unit) continue;
+
+        const validParentFinding =
+          item.parent_finding_id &&
+          recentFindingsRes.rows.some((f) => f.id === item.parent_finding_id)
+            ? item.parent_finding_id
+            : null;
+
+        await db.query(
+          `
+          INSERT INTO orchestrator_tasks (
+            mission_id, plan_id, agent_id, work_unit_id, parent_finding_id,
+            priority, title, brief, rationale, status
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'queued')
+          `,
+          [
+            mission.id,
+            planId,
+            agent.id,
+            unit.id,
+            validParentFinding,
+            Math.min(100, Math.max(1, item.priority)),
+            item.title.slice(0, 200),
+            item.brief.slice(0, 2000),
+            (item.rationale || '').slice(0, 1000),
+          ]
+        );
+        createdTasks++;
+      }
+
+      // Fallback anti-stallo se l'LLM non ha restituito task validi
+      if (createdTasks === 0 && prioritizedUnits.length > 0) {
+        const fallbackUnit = prioritizedUnits[0];
+        for (const sp of specialists.slice(0, 2)) {
+          await db.query(
+            `
+            INSERT INTO orchestrator_tasks (
+              mission_id, plan_id, agent_id, work_unit_id, priority, title, brief, rationale, status
+            )
+            VALUES ($1, $2, $3, $4, 50, $5, $6, 'Fallback automatico anti-stallo', 'queued')
+            `,
+            [
+              mission.id,
+              planId,
+              sp.id,
+              fallbackUnit.id,
+              `Analisi ${sp.name} su ${fallbackUnit.title}`,
+              `Esegui una verifica completa di ${sp.role} sui file e sullo schema SQL di ${fallbackUnit.title}.`,
+            ]
+          );
+          createdTasks++;
+        }
+      }
+
+      await db.query('UPDATE orchestrator_plans SET tasks_created = $1 WHERE id = $2', [
+        createdTasks,
+        planId,
+      ]);
+
+      await db.query(
+        `
+        UPDATE agent_runs
+        SET status = 'completed',
+            prompt_tokens = $1,
+            output_tokens = $2,
+            prefill_ms = $3,
+            eval_ms = $4,
+            tokens_per_sec = $5,
+            findings_created = $6,
+            logs_json = $7::jsonb,
+            finished_at = NOW()
+        WHERE id = $8
+        `,
+        [
+          metrics.promptTokens,
+          metrics.outputTokens,
+          metrics.prefillMs,
+          metrics.evalMs,
+          metrics.tokensPerSec,
+          createdTasks,
+          JSON.stringify(metrics.logs),
+          runId,
+        ]
+      );
+
+      eventBus.log(
+        'info',
+        `AI Orchestrator ha generato un nuovo piano con ${createdTasks} task mirati (${metrics.tokensPerSec} tok/s): "${strategicSummary.slice(0, 120)}..."`
+      );
+      eventBus.emitEvent('plan_created', { planId, tasksCreated: createdTasks, strategicSummary });
+      eventBus.emitEvent('run_update', { runId, status: 'completed' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isAbort = /abort/i.test(msg);
+      await db.query(
+        `UPDATE agent_runs SET status = $1, error_message = $2, finished_at = NOW() WHERE id = $3`,
+        [isAbort ? 'aborted' : 'failed', msg.slice(0, 1000), runId]
+      );
+      eventBus.log(isAbort ? 'warn' : 'error', `AI Orchestrator ${isAbort ? 'interrotto' : 'fallito'}: ${msg}`);
+    } finally {
+      this.currentRunId = null;
+      this.currentMissionName = null;
+      this.currentAgentName = null;
+      this.currentUnitTitle = null;
+      await this.broadcastStatus();
+    }
   }
 
   private async runSpecialistStage(
@@ -401,7 +765,8 @@ export class OrchestratorEngine {
     agent: Agent,
     unit: WorkUnit,
     settings: SystemSettings,
-    trigger: TriggerType
+    trigger: TriggerType,
+    assignedTask: OrchestratorTask | null
   ): Promise<void> {
     const db = getPool();
     const adapter = this.adapters.get(mission.adapter_type);
@@ -409,6 +774,15 @@ export class OrchestratorEngine {
 
     const resources = evaluateResources(settings);
     const model = agent.model_override?.trim() || resources.activeModel;
+    const targetLabel = assignedTask ? `${assignedTask.title} (${unit.title})` : unit.title;
+
+    if (assignedTask) {
+      await db.query(
+        `UPDATE orchestrator_tasks SET status = 'running', started_at = NOW() WHERE id = $1`,
+        [assignedTask.id]
+      );
+      eventBus.emitEvent('task_update', { taskId: assignedTask.id, status: 'running' });
+    }
 
     const runRes = await db.query<{ id: string }>(
       `
@@ -416,7 +790,7 @@ export class OrchestratorEngine {
       VALUES ($1, $2, $3, $4, $5, 'running', $6)
       RETURNING id
       `,
-      [mission.id, agent.id, unit.id, trigger, unit.title, model]
+      [mission.id, agent.id, unit.id, trigger, targetLabel.slice(0, 240), model]
     );
     const runId = runRes.rows[0].id;
 
@@ -424,8 +798,8 @@ export class OrchestratorEngine {
     this.currentRunId = runId;
     this.currentMissionName = mission.name;
     this.currentAgentName = `${agent.cycle_order}. ${agent.name}`;
-    this.currentUnitTitle = unit.title;
-    this.lastActivity = `Esecuzione agente "${agent.name}" su "${unit.title}" (${model}, ${resources.activeThreads} thread)`;
+    this.currentUnitTitle = targetLabel;
+    this.lastActivity = `Esecuzione "${agent.name}" su "${targetLabel}" (${model}, ${resources.activeThreads} thread)`;
     this.lastError = null;
     eventBus.log('info', this.lastActivity);
     await this.broadcastStatus();
@@ -458,6 +832,13 @@ export class OrchestratorEngine {
         model,
         pack,
         existingTitles: existingRes.rows.map((r) => r.title),
+        assignedTask: assignedTask
+          ? {
+              title: assignedTask.title,
+              brief: assignedTask.brief,
+              rationale: assignedTask.rationale,
+            }
+          : null,
         resources,
         toolCtx: {
           mission,
@@ -467,6 +848,7 @@ export class OrchestratorEngine {
       });
 
       let insertedCount = 0;
+      const insertedTitles: string[] = [];
       for (const f of findings) {
         const targetRef =
           f.target_ref ||
@@ -520,6 +902,7 @@ export class OrchestratorEngine {
         );
         if (upsert.rows[0]?.inserted) {
           insertedCount++;
+          insertedTitles.push(`[${f.severity.toUpperCase()}] ${f.title}`);
           eventBus.emitEvent('finding_created', { id: upsert.rows[0].id, title: f.title });
         }
       }
@@ -563,9 +946,21 @@ export class OrchestratorEngine {
         [agent.cycle_order, unit.id]
       );
 
+      if (assignedTask) {
+        const summary =
+          insertedCount > 0
+            ? `${insertedCount} nuovi finding (${metrics.tokensPerSec} tok/s): ${insertedTitles.slice(0, 3).join('; ')}`
+            : `Nessun nuovo problema rilevato (${metrics.tokensPerSec} tok/s)`;
+        await db.query(
+          `UPDATE orchestrator_tasks SET status = 'completed', result_summary = $1, finished_at = NOW() WHERE id = $2`,
+          [summary.slice(0, 500), assignedTask.id]
+        );
+        eventBus.emitEvent('task_update', { taskId: assignedTask.id, status: 'completed' });
+      }
+
       eventBus.log(
         'info',
-        `Completato ${agent.name} su "${unit.title}": ${insertedCount} nuovi finding (${metrics.tokensPerSec} tok/s, prefill ${metrics.prefillMs}ms).`
+        `Completato ${agent.name} su "${targetLabel}": ${insertedCount} nuovi finding (${metrics.tokensPerSec} tok/s, prefill ${metrics.prefillMs}ms).`
       );
       eventBus.emitEvent('run_update', { runId, status: 'completed' });
     } catch (err) {
@@ -575,6 +970,12 @@ export class OrchestratorEngine {
         `UPDATE agent_runs SET status = $1, error_message = $2, finished_at = NOW() WHERE id = $3`,
         [isAbort ? 'aborted' : 'failed', msg.slice(0, 1000), runId]
       );
+      if (assignedTask) {
+        await db.query(
+          `UPDATE orchestrator_tasks SET status = $1, result_summary = $2, finished_at = NOW() WHERE id = $3`,
+          [isAbort ? 'queued' : 'failed', msg.slice(0, 400), assignedTask.id]
+        );
+      }
       eventBus.log(isAbort ? 'warn' : 'error', `Run ${agent.name} ${isAbort ? 'interrotto' : 'fallito'}: ${msg}`);
       eventBus.emitEvent('run_update', { runId, status: isAbort ? 'aborted' : 'failed' });
     } finally {

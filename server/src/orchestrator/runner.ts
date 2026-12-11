@@ -35,8 +35,26 @@ const verifierResponseSchema = z.object({
   verdicts: z.array(verdictItemSchema).default([]),
 });
 
+const plannedTaskSchema = z.object({
+  agent_slug: z.string().min(1),
+  unit_key: z.string().min(1),
+  priority: z.coerce.number().int().min(1).max(100).default(50),
+  title: z.string().min(3).max(200),
+  brief: z.string().min(10).max(2000),
+  rationale: z.string().max(1000).default(''),
+  parent_finding_id: z.string().nullable().optional(),
+});
+
+const plannerResponseSchema = z.object({
+  strategic_summary: z.string().min(5).max(2000),
+  focus_areas: z.array(z.string()).default([]),
+  tasks: z.array(plannedTaskSchema).default([]),
+});
+
 export type RawSpecialistFinding = z.infer<typeof rawFindingSchema>;
 export type VerifierVerdict = z.infer<typeof verdictItemSchema>;
+export type PlannedTaskItem = z.infer<typeof plannedTaskSchema>;
+export type PlannerOutput = z.infer<typeof plannerResponseSchema>;
 
 export interface AgentExecutionMetrics {
   promptTokens: number;
@@ -174,15 +192,206 @@ async function runBoundedToolLoop(params: {
   };
 }
 
+export async function runOrchestratorPlanner(params: {
+  orchestratorAgent: Agent;
+  model: string;
+  missionName: string;
+  missionDescription: string;
+  directives: Array<{ directive_text: string; priority: string }>;
+  specialists: Array<{ slug: string; name: string; role: string }>;
+  candidateUnits: Array<{
+    unit_key: string;
+    unit_type: string;
+    title: string;
+    last_agent_order: number;
+    last_analyzed_at: string | null;
+    files_count: number;
+    tables: string[];
+  }>;
+  recentTasks: Array<{
+    agent_slug: string;
+    unit_key: string | null;
+    title: string;
+    status: string;
+    result_summary: string | null;
+  }>;
+  recentFindings: Array<{
+    id: string;
+    category: string;
+    severity: string;
+    title: string;
+    target_ref: string;
+    verifier_status: string;
+    triage_status: string;
+  }>;
+  lastPlanSummary: string | null;
+  sqlWarnings: string[];
+  resources: ResourceSnapshot;
+}): Promise<{ plan: PlannerOutput | null; metrics: AgentExecutionMetrics }> {
+  const {
+    orchestratorAgent,
+    model,
+    missionName,
+    missionDescription,
+    directives,
+    specialists,
+    candidateUnits,
+    recentTasks,
+    recentFindings,
+    lastPlanSummary,
+    sqlWarnings,
+    resources,
+  } = params;
+
+  const directivesBlock =
+    directives.length > 0
+      ? directives.map((d, i) => `${i + 1}. [${d.priority.toUpperCase()}] ${d.directive_text}`).join('\n')
+      : 'Nessuna direttiva specifica attiva: scegli autonomamente le aree a piu alto rischio/impatto.';
+
+  const specialistsBlock = specialists
+    .map((s) => `- slug="${s.slug}" | ${s.name} — ${s.role}`)
+    .join('\n');
+
+  const unitsBlock = candidateUnits
+    .map(
+      (u) =>
+        `- unit_key="${u.unit_key}" [${u.unit_type}] "${u.title}" | file:${u.files_count} | tabelle:[${u.tables.slice(0, 4).join(',')}] | ultimo_stadio:${u.last_agent_order} | analizzato:${u.last_analyzed_at ? u.last_analyzed_at.slice(0, 10) : 'MAI'}`
+    )
+    .join('\n');
+
+  const recentTasksBlock =
+    recentTasks.length > 0
+      ? recentTasks
+          .map(
+            (t) =>
+              `- [${t.status}] (${t.agent_slug} su ${t.unit_key ?? '-'}) "${t.title}" => ${t.result_summary ?? '-'}`
+          )
+          .join('\n')
+      : 'Nessun task precedente ancora completato.';
+
+  const recentFindingsBlock =
+    recentFindings.length > 0
+      ? recentFindings
+          .map(
+            (f) =>
+              `- id=${f.id} [${f.severity}/${f.verifier_status}/${f.triage_status}] (${f.category}) "${f.title}" @ ${f.target_ref}`
+          )
+          .join('\n')
+      : 'Nessun finding ancora registrato.';
+
+  const sqlWarningsBlock =
+    sqlWarnings.length > 0
+      ? sqlWarnings.slice(0, 12).map((w) => `- ${w}`).join('\n')
+      : 'Nessun warning RLS segnalato.';
+
+  const userPrompt = `Missione: **${missionName}**
+Descrizione: ${missionDescription}
+
+=== DIRETTIVE ATTIVE DELL'UTENTE (PRIORITA ASSOLUTA) ===
+${directivesBlock}
+
+=== PIANO STRATEGICO PRECEDENTE ===
+${lastPlanSummary ?? 'Primo ciclo di pianificazione.'}
+
+=== SUBAGENTI DISPONIBILI (usa ESATTAMENTE questi slug) ===
+${specialistsBlock}
+
+=== WORK UNITS CANDIDATE (usa ESATTAMENTE questi unit_key) ===
+${unitsBlock}
+
+=== AVVISI RLS/SQL DETERMINISTICI ===
+${sqlWarningsBlock}
+
+=== ULTIMI TASK ESEGUITI (NON ripeterli uguali) ===
+${recentTasksBlock}
+
+=== FINDING RECENTI (valuta se creare task di follow-up cross-modulo) ===
+${recentFindingsBlock}
+
+Decidi il prossimo batch di **4-5 task** concreti, variati e ad alto valore.
+Ogni task DEVE avere un "brief" specifico e diverso (spiegando esattamente cosa investigare, quali file/tabelle/rischi incrociare).
+Restituisci ESCLUSIVAMENTE un JSON valido con questo schema:
+{
+  "strategic_summary": "Spiegazione chiara in italiano (2-4 frasi) della strategia scelta per questo batch",
+  "focus_areas": ["area1", "area2", "area3"],
+  "tasks": [
+    {
+      "agent_slug": "security",
+      "unit_key": "esatto unit_key dalla lista sopra",
+      "priority": 90,
+      "title": "Titolo mirato del task",
+      "brief": "Istruzioni operative specifiche e dettagliate per questo singolo run del subagente",
+      "rationale": "Perche farlo ora",
+      "parent_finding_id": null
+    }
+  ]
+}`;
+
+  const res = await ollamaClient.chat({
+    model,
+    messages: [
+      { role: 'system', content: orchestratorAgent.system_prompt },
+      { role: 'user', content: userPrompt },
+    ],
+    think: orchestratorAgent.use_thinking,
+    format: 'json',
+    numCtx: resources.numCtx,
+    numThread: resources.activeThreads,
+    numPredict: orchestratorAgent.max_output_tokens,
+    temperature: 0.25,
+  });
+
+  const logs: AgentExecutionMetrics['logs'] = [];
+  const parsedRaw = extractJsonObject(res.message.content ?? '');
+  const validated = plannerResponseSchema.safeParse(parsedRaw);
+
+  if (!validated.success) {
+    logs.push({
+      ts: new Date().toISOString(),
+      level: 'warn',
+      msg: `Output AI Orchestrator non JSON valido: ${(res.message.content ?? '').slice(0, 240)}`,
+    });
+    return {
+      plan: null,
+      metrics: {
+        promptTokens: res.metrics.promptTokens,
+        outputTokens: res.metrics.outputTokens,
+        prefillMs: res.metrics.prefillMs,
+        evalMs: res.metrics.evalMs,
+        tokensPerSec: res.metrics.tokensPerSec,
+        toolCallsCount: 0,
+        logs,
+      },
+    };
+  }
+
+  return {
+    plan: {
+      ...validated.data,
+      tasks: validated.data.tasks.slice(0, 6),
+    },
+    metrics: {
+      promptTokens: res.metrics.promptTokens,
+      outputTokens: res.metrics.outputTokens,
+      prefillMs: res.metrics.prefillMs,
+      evalMs: res.metrics.evalMs,
+      tokensPerSec: res.metrics.tokensPerSec,
+      toolCallsCount: 0,
+      logs,
+    },
+  };
+}
+
 export async function runSpecialistAgent(params: {
   agent: Agent;
   model: string;
   pack: ContextPack;
   existingTitles: string[];
+  assignedTask?: { title: string; brief: string; rationale: string } | null;
   resources: ResourceSnapshot;
   toolCtx: ToolExecutionContext;
 }): Promise<{ findings: RawSpecialistFinding[]; metrics: AgentExecutionMetrics }> {
-  const { agent, model, pack, existingTitles, resources, toolCtx } = params;
+  const { agent, model, pack, existingTitles, assignedTask, resources, toolCtx } = params;
 
   const alreadyKnownBlock =
     existingTitles.length > 0
@@ -192,8 +401,12 @@ export async function runSpecialistAgent(params: {
           .join('\n')}\n`
       : '';
 
+  const briefBlock = assignedTask
+    ? `\n=== TASK ASSEGNATO DALL'AI ORCHESTRATOR ===\nTitolo: ${assignedTask.title}\nMotivazione: ${assignedTask.rationale || '-'}\nBRIEF OPERATIVO SPECIFICO (segui prioritariamente queste istruzioni):\n${assignedTask.brief}\n===========================================\n`
+    : '';
+
   const userPrompt = `Analizza questa unita di lavoro: **${pack.title}** (${pack.summary}).
-${alreadyKnownBlock}
+${briefBlock}${alreadyKnownBlock}
 === CONTEXT PACK ===
 ${pack.content}
 === FINE CONTEXT PACK ===

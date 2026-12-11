@@ -7,6 +7,7 @@ import {
   Pause,
   Play,
   ShieldAlert,
+  Sparkles,
 } from 'lucide-react';
 import { api } from './api/client';
 import { AgentsPage } from './pages/AgentsPage';
@@ -14,9 +15,10 @@ import { ControlRoomPage } from './pages/ControlRoomPage';
 import { FindingsPage } from './pages/FindingsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MissionsPage } from './pages/MissionsPage';
+import { OrchestratorPage } from './pages/OrchestratorPage';
 import type { LogEntry, OllamaHealth, OrchestratorStatus, User } from './types';
 
-type Tab = 'control' | 'findings' | 'agents' | 'missions';
+type Tab = 'control' | 'orchestrator' | 'findings' | 'agents' | 'missions';
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -100,8 +102,9 @@ export function App() {
 
   const navItems: Array<{ id: Tab; label: string; icon: typeof Activity }> = [
     { id: 'control', label: 'Control Room', icon: Activity },
+    { id: 'orchestrator', label: 'AI Orchestrator', icon: Sparkles },
     { id: 'findings', label: 'Triage Finding', icon: ShieldAlert },
-    { id: 'agents', label: 'Subagenti (1→5)', icon: Bot },
+    { id: 'agents', label: 'Subagenti (0→5)', icon: Bot },
     { id: 'missions', label: 'Missioni & Cap', icon: FolderGit2 },
   ];
 
@@ -202,6 +205,7 @@ export function App() {
             onRefresh={refreshStatus}
           />
         )}
+        {tab === 'orchestrator' && <OrchestratorPage />}
         {tab === 'findings' && <FindingsPage />}
         {tab === 'agents' && <AgentsPage />}
         {tab === 'missions' && <MissionsPage />}

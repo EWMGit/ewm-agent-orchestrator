@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bot, Brain, Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { Bot, Brain, Plus, Save, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 import type { Agent, Mission, ToolInfo } from '../types';
 
@@ -71,6 +71,7 @@ export function AgentsPage() {
         use_thinking: draft.use_thinking,
         cycle_order: draft.cycle_order,
         is_verifier: draft.is_verifier,
+        is_orchestrator: draft.is_orchestrator,
         enabled: draft.enabled,
         allowed_tools: draft.allowed_tools,
         max_tool_steps: draft.max_tool_steps,
@@ -100,6 +101,7 @@ export function AgentsPage() {
       use_thinking: false,
       cycle_order: nextOrder,
       is_verifier: false,
+      is_orchestrator: false,
       enabled: true,
       allowed_tools: ['read_lines', 'search_code'],
       max_tool_steps: 3,
@@ -161,6 +163,11 @@ export function AgentsPage() {
                     {a.cycle_order}
                   </span>
                   <span className="text-sm font-medium text-white">{a.name}</span>
+                  {a.is_orchestrator && (
+                    <span title="AI Orchestrator (Tech Lead / Planner)">
+                      <Sparkles className="h-3.5 w-3.5 text-violet-400" />
+                    </span>
+                  )}
                   {a.is_verifier && (
                     <span title="Verificatore">
                       <ShieldCheck className="h-3.5 w-3.5 text-cyan-400" />
@@ -242,10 +249,10 @@ export function AgentsPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Ordine Ciclo (1..N)</label>
+                  <label className="block text-[11px] text-slate-400 mb-1">Ordine Ciclo (0..N)</label>
                   <input
                     type="number"
-                    min={1}
+                    min={0}
                     max={99}
                     value={draft.cycle_order}
                     onChange={(e) => setDraft({ ...draft, cycle_order: Number(e.target.value) })}
@@ -317,6 +324,14 @@ export function AgentsPage() {
                     onChange={(e) => setDraft({ ...draft, is_verifier: e.target.checked })}
                   />
                   Ruolo Verificatore (Gate anti-falsi positivi)
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.is_orchestrator}
+                    onChange={(e) => setDraft({ ...draft, is_orchestrator: e.target.checked })}
+                  />
+                  Ruolo AI Orchestrator (Pianificatore Strategico)
                 </label>
               </div>
 

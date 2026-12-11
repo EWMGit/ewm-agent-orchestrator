@@ -115,10 +115,55 @@ export interface Agent {
   use_thinking: boolean;
   cycle_order: number;
   is_verifier: boolean;
+  is_orchestrator: boolean;
   enabled: boolean;
   allowed_tools: string[];
   max_tool_steps: number;
   max_output_tokens: number;
+}
+
+export interface OrchestratorDirective {
+  id: string;
+  mission_id: string;
+  directive_text: string;
+  priority: 'high' | 'normal';
+  active: boolean;
+  created_at: string;
+}
+
+export interface OrchestratorPlan {
+  id: string;
+  mission_id: string;
+  run_id: string | null;
+  strategic_summary: string;
+  focus_areas_json: string[];
+  tasks_created: number;
+  tokens_per_sec?: number;
+  prefill_ms?: number;
+  model_used?: string;
+  created_at: string;
+}
+
+export interface OrchestratorTask {
+  id: string;
+  mission_id: string;
+  plan_id: string | null;
+  agent_id: string;
+  agent_name?: string;
+  agent_slug?: string;
+  cycle_order?: number;
+  work_unit_id: string | null;
+  unit_title?: string;
+  unit_key?: string;
+  priority: number;
+  title: string;
+  brief: string;
+  rationale: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  result_summary: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
 }
 
 export interface ToolInfo {

@@ -53,12 +53,51 @@ export interface Agent {
   use_thinking: boolean;
   cycle_order: number;
   is_verifier: boolean;
+  is_orchestrator: boolean;
   enabled: boolean;
   allowed_tools: string[];
   max_tool_steps: number;
   max_output_tokens: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface OrchestratorDirective {
+  id: string;
+  mission_id: string;
+  directive_text: string;
+  priority: 'high' | 'normal';
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OrchestratorPlan {
+  id: string;
+  mission_id: string;
+  run_id: string | null;
+  strategic_summary: string;
+  focus_areas_json: string[];
+  tasks_created: number;
+  created_at: string;
+}
+
+export interface OrchestratorTask {
+  id: string;
+  mission_id: string;
+  plan_id: string | null;
+  agent_id: string;
+  work_unit_id: string | null;
+  parent_finding_id: string | null;
+  priority: number;
+  title: string;
+  brief: string;
+  rationale: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  result_summary: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
 }
 
 export interface WorkUnit {
@@ -169,7 +208,7 @@ export interface OrchestratorStatus {
 }
 
 export interface LiveEvent {
-  type: 'status' | 'log' | 'run_update' | 'finding_created' | 'finding_verified';
+  type: 'status' | 'log' | 'run_update' | 'finding_created' | 'finding_verified' | 'plan_created' | 'task_update';
   ts: string;
   payload: unknown;
 }
