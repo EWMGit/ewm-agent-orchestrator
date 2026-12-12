@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, ChevronRight, Clock3, EyeOff, Search, ShieldAlert, ShieldCheck, Flag, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Clock3, Download, EyeOff, Search, ShieldAlert, ShieldCheck, Flag, XCircle } from 'lucide-react';
 import { api } from '../api/client';
 import type { Finding, FindingStats, Severity, TriageStatus, VerifierStatus } from '../types';
 import { Button, Capsule, EmptyState, IconTile, PageHeader, Segmented, cx, tintVar, type Tint } from '../ui';
@@ -91,12 +91,52 @@ export function FindingsPage() {
     await load();
   }
 
+  function exportVerified(format: 'markdown' | 'json' | 'csv') {
+    const qs = new URLSearchParams({
+      format,
+      verifier_status: 'verified',
+      triage_status: triageFilter,
+      severity: severityFilter,
+      category: categoryFilter,
+      q: searchQuery,
+    });
+    window.location.href = `/api/findings/export?${qs.toString()}`;
+  }
+
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Triage finding"
-        subtitle="I problemi trovati dai subagenti, filtrati dal verificatore. Decidi tu cosa confermare, risolvere o scartare."
-      />
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <PageHeader
+          title="Triage finding"
+          subtitle="I problemi trovati dai subagenti, filtrati dal verificatore. Decidi tu cosa confermare, risolvere o scartare."
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="filled"
+            size="sm"
+            icon={<Download className="h-3.5 w-3.5" />}
+            onClick={() => exportVerified('markdown')}
+          >
+            Esporta Verificati (.md)
+          </Button>
+          <Button
+            variant="gray"
+            size="sm"
+            icon={<Download className="h-3.5 w-3.5" />}
+            onClick={() => exportVerified('json')}
+          >
+            JSON
+          </Button>
+          <Button
+            variant="gray"
+            size="sm"
+            icon={<Download className="h-3.5 w-3.5" />}
+            onClick={() => exportVerified('csv')}
+          >
+            CSV
+          </Button>
+        </div>
+      </div>
 
       {/* Statistiche */}
       <div className="metrics-grid metrics-grid-compact">
