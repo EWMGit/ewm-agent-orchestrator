@@ -37,10 +37,14 @@ services:
       TZ: ${TZ:-Europe/Rome}
     volumes:
       - orchestrator_ollama:/root/.ollama
-    # Hard cap kernel: 26 GB RAM max (footprint reale Gemma 4 26B A4B + 16k ctx q8_0 ~19-21 GB)
+    # Hard cap kernel: 34 GB RAM max. Footprint misurato nei log del 11-12/12/2026:
+    #   pesi 8,6 GB + copia CPU_REPACK 7,6 GB = 16,3 GB, KV cache ~0,4 GB,
+    #   + cache dei prompt di llama-server fino a 8 GB (limite interno, era a 7,4-8,0 GB a ogni crash)
+    #   + checkpoint di contesto SWA da ~106 MB l'uno.
+    # Con 26g il kernel uccideva llama-server ("signal: killed") o il container ripartiva: 7 eventi in una notte.
     # Swap disabilitato per evitare degrado I/O su Postgres EWM
-    mem_limit: 26g
-    memswap_limit: 26g
+    mem_limit: 34g
+    memswap_limit: 34g
     # Max 4 core logici su 8 + priorita CPU bassa (256 vs default 1024 di EWM/Supabase)
     cpus: 4.0
     cpu_shares: 256

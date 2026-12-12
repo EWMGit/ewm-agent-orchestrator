@@ -1,5 +1,5 @@
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
-export type VerifierStatus = 'pending' | 'verified' | 'rejected';
+export type VerifierStatus = 'pending' | 'verified' | 'rejected' | 'skipped';
 export type TriageStatus = 'new' | 'confirmed' | 'false_positive' | 'resolved' | 'ignored';
 export type TriggerType = 'commit' | 'sweep' | 'manual';
 export type RunStatus = 'running' | 'completed' | 'failed' | 'aborted';
@@ -19,6 +19,10 @@ export interface SystemSettings {
   day_max_load: number;
   night_max_load: number;
   min_free_ram_gb: number;
+  /** Sotto questa gravita il finding non passa dal Verificatore (verifier_status = 'skipped'). */
+  verify_min_severity: Severity;
+  /** Sotto questa gravita il finding non viene salvato. */
+  store_min_severity: Severity;
   updated_at: string;
 }
 
@@ -111,7 +115,8 @@ export interface WorkUnit {
   content_hash: string;
   metadata_json: Record<string, unknown>;
   last_agent_order: number;
-  last_analyzed_at: string | null;
+  /** TIMESTAMPTZ: node-postgres restituisce un oggetto Date, non una stringa. */
+  last_analyzed_at: Date | string | null;
   created_at: string;
   updated_at: string;
 }

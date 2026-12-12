@@ -40,6 +40,8 @@ export interface OllamaChatRequest {
   numPredict: number;
   temperature?: number;
   timeoutMs?: number;
+  /** Tentativi extra su errori transitori di Ollama (crash/riavvio del runner). Default 1. */
+  transientRetries?: number;
 }
 
 export interface OllamaChatMetrics {
@@ -87,6 +89,54 @@ interface OllamaStreamChunk {
   total_duration?: number;
 }
 
+/** Errore di connessione/crash di Ollama: il processo e ripartito o sta ripartendo, la richiesta si puo ripetere. */
+export class OllamaTransientError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OllamaTransientError';
+  }
+}
+
+const TRANSIENT_PATTERNS = [
+  /socket hang up/i,
+  /ECONNRESET/,
+  /ECONNREFUSED/,
+  /EPIPE/,
+  /EAI_AGAIN/,
+  /ENOTFOUND/,
+  /unexpected EOF/i,
+  /runner has unexpectedly stopped/i,
+  /llama-server process no longer running/i,
+  /Ollama HTTP 50[23]\b/,
+  /stream interrotto/i,
+];
+
+/**
+ * True se l'errore indica che Ollama e crashato o si sta riavviando (vale la pena aspettare e riprovare).
+ * Esclusi: pausa dell'operatore, timeout nostro, errori 4xx/validazione.
+ */
+export function isTransientOllamaError(err: unknown): boolean {
+  if (err instanceof OllamaTransientError) return true;
+  const msg = err instanceof Error ? `${err.message} ${(err as NodeJS.ErrnoException).code ?? ''}` : String(err);
+  if (/Aborted by operator|request timeout after/i.test(msg)) return false;
+  return TRANSIENT_PATTERNS.some((re) => re.test(msg));
+}
+
+/**
+ * Gli errori di socket di Node ("aborted", "socket hang up", ECONNRESET) non devono essere scambiati per una
+ * pausa dell'operatore: l'engine classifica come 'aborted' qualunque messaggio che contiene "abort".
+ */
+function wrapConnectionError(err: Error): Error {
+  if (/^aborted$/i.test(err.message) || isTransientOllamaError(err)) {
+    const code = (err as NodeJS.ErrnoException).code;
+    const detail = /^aborted$/i.test(err.message) ? 'connessione chiusa da Ollama' : err.message;
+    return new OllamaTransientError(`Ollama non raggiungibile (${detail}${code ? `, ${code}` : ''})`);
+  }
+  return err;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /**
  * Client Ollama strettamente seriale (1 slot alla volta) con streaming NDJSON su node:http/https:
  * - Nessun headersTimeout nascosto di undici/fetch (che tronca le chiamate CPU > 300s)
@@ -96,12 +146,20 @@ export class OllamaClient {
   private baseUrl: string;
   private activeController: AbortController | null = null;
   private queueTail: Promise<void> = Promise.resolve();
+  /** Incrementato a ogni pausa dell'operatore: interrompe anche l'attesa tra un retry e l'altro. */
+  private abortGeneration = 0;
 
-  constructor(baseUrl?: string) {
+  private healthPollMs: number;
+  private healthMaxWaitMs: number;
+
+  constructor(baseUrl?: string, opts: { healthPollMs?: number; healthMaxWaitMs?: number } = {}) {
     this.baseUrl = (baseUrl ?? getConfig().OLLAMA_BASE_URL).replace(/\/+$/, '');
+    this.healthPollMs = opts.healthPollMs ?? 5_000;
+    this.healthMaxWaitMs = opts.healthMaxWaitMs ?? 180_000;
   }
 
   public abortActive(): boolean {
+    this.abortGeneration++;
     if (this.activeController) {
       this.activeController.abort(new Error('Aborted by operator pause'));
       this.activeController = null;
@@ -122,12 +180,53 @@ export class OllamaClient {
     });
 
     await prev;
+    const generation = this.abortGeneration;
+    const maxRetries = Math.max(0, req.transientRetries ?? 1);
     try {
-      return await this.executeStreamingChat(req);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await this.executeStreamingChat(req);
+        } catch (err) {
+          this.activeController = null;
+          if (attempt >= maxRetries || !isTransientOllamaError(err) || generation !== this.abortGeneration) {
+            throw err;
+          }
+          const reason = err instanceof Error ? err.message : String(err);
+          console.warn(`[ollama] errore transitorio (${reason}): attendo che Ollama torni disponibile e riprovo`);
+          const healthy = await this.waitUntilHealthy(generation);
+          if (generation !== this.abortGeneration) {
+            throw new Error('Aborted by operator pause');
+          }
+          if (!healthy) {
+            throw new OllamaTransientError(`Ollama non tornato disponibile dopo il crash: ${reason}`);
+          }
+        }
+      }
     } finally {
       this.activeController = null;
       release();
     }
+  }
+
+  /**
+   * Attende che /api/tags risponda di nuovo (riavvio del container o del runner dopo un crash).
+   * Si interrompe subito se l'operatore mette in pausa.
+   */
+  private async waitUntilHealthy(generation: number): Promise<boolean> {
+    const deadline = Date.now() + this.healthMaxWaitMs;
+    // Breve attesa iniziale: subito dopo il crash /api/tags puo rispondere ancora dal processo morente
+    await sleep(this.healthPollMs);
+    while (Date.now() < deadline) {
+      if (generation !== this.abortGeneration) return false;
+      try {
+        const res = await fetch(`${this.baseUrl}/api/tags`, { signal: AbortSignal.timeout(5000) });
+        if (res.ok) return true;
+      } catch {
+        // Ollama ancora giu
+      }
+      await sleep(this.healthPollMs);
+    }
+    return false;
   }
 
   private executeStreamingChat(req: OllamaChatRequest): Promise<OllamaChatResult> {
@@ -241,8 +340,19 @@ export class OllamaClient {
             }
           });
 
+          res.on('aborted', () => {
+            if (!controller.signal.aborted) {
+              finish(new OllamaTransientError('Ollama stream interrotto: connessione chiusa durante la risposta'));
+            }
+          });
+
           res.on('end', () => {
             if (buffer.trim()) processLine(buffer);
+            if (settled) return;
+            if (!finalChunk.done) {
+              finish(new OllamaTransientError('Ollama stream interrotto prima del chunk finale (done)'));
+              return;
+            }
 
             const promptTokens = finalChunk.prompt_eval_count ?? 0;
             const outputTokens = finalChunk.eval_count ?? 0;
@@ -276,7 +386,7 @@ export class OllamaClient {
             });
           });
 
-          res.on('error', (err) => finish(err));
+          res.on('error', (err) => finish(controller.signal.aborted ? err : wrapConnectionError(err)));
         }
       );
 
@@ -291,7 +401,7 @@ export class OllamaClient {
         { once: true }
       );
 
-      httpReq.on('error', (err) => finish(err));
+      httpReq.on('error', (err) => finish(controller.signal.aborted ? err : wrapConnectionError(err)));
       httpReq.write(bodyStr);
       httpReq.end();
     });

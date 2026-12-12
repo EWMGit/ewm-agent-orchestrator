@@ -18,6 +18,7 @@ import { eventBus } from './eventBus.js';
 import { computeFindingFingerprint } from './fingerprint.js';
 import {
   buildRotatingFallbackTasks,
+  classifyFindingSeverity,
   MAX_VERIFY_ATTEMPTS,
   resolvePlannedTasksStrict,
   selectCandidateUnitsForPlanner,
@@ -853,7 +854,21 @@ export class OrchestratorEngine {
       let droppedCount = 0;
       const insertedTitles: string[] = [];
       const workspaceRoot = adapter.getWorkspaceRoot(mission);
+      let belowThresholdCount = 0;
       for (const f of findings) {
+        // Soglie di gravita: sotto store_min_severity il finding non si salva, sotto verify_min_severity
+        // va in triage senza consumare tempo del Verificatore
+        const severity = normalizeSeverity(f.severity);
+        const destiny = classifyFindingSeverity(severity, settings);
+        if (destiny === 'drop') {
+          belowThresholdCount++;
+          metrics.logs.push({
+            ts: new Date().toISOString(),
+            level: 'info',
+            msg: `Finding non salvato (gravita ${severity} sotto la soglia ${settings.store_min_severity}): ${f.title.slice(0, 120)}`,
+          });
+          continue;
+        }
         // Categoria forzata allo slug dell'agente: dedup stabile, niente categorie inventate dal modello
         const category = agent.slug;
         let targetRef: string;
@@ -898,9 +913,9 @@ export class OrchestratorEngine {
           INSERT INTO findings (
             mission_id, run_id, agent_id, work_unit_id, fingerprint,
             category, severity, confidence, title, description,
-            target_ref, evidence_json, suggested_fix, verifier_status, triage_status
+            target_ref, evidence_json, suggested_fix, verifier_status, verifier_notes, triage_status
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, 'pending', 'new')
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, 'new')
           ON CONFLICT (mission_id, fingerprint) DO UPDATE SET
             occurrences_count = findings.occurrences_count + 1,
             last_seen_at = NOW(),
@@ -914,13 +929,17 @@ export class OrchestratorEngine {
             unit.id,
             fingerprint,
             category,
-            normalizeSeverity(f.severity),
+            severity,
             Math.round(f.confidence),
             f.title.slice(0, 240),
             f.description,
             targetRef.slice(0, 300),
             JSON.stringify(evidence),
             null, // suggested_fix: proposto dal Verificatore solo per i finding confermati high/critical
+            destiny,
+            destiny === 'skipped'
+              ? `Non verificato automaticamente: gravita ${severity} sotto la soglia di verifica (${settings.verify_min_severity}).`
+              : null,
           ]
         );
         if (upsert.rows[0]?.inserted) {
@@ -983,7 +1002,7 @@ export class OrchestratorEngine {
 
       eventBus.log(
         'info',
-        `Completato ${agent.name} su "${targetLabel}": ${insertedCount} nuovi finding${droppedCount > 0 ? `, ${droppedCount} scartati (file/righe inesistenti)` : ""} (${metrics.tokensPerSec} tok/s, prefill ${metrics.prefillMs}ms).`
+        `Completato ${agent.name} su "${targetLabel}": ${insertedCount} nuovi finding${droppedCount > 0 ? `, ${droppedCount} scartati (file/righe inesistenti)` : ""}${belowThresholdCount > 0 ? `, ${belowThresholdCount} sotto soglia di gravita` : ""} (${metrics.tokensPerSec} tok/s, prefill ${metrics.prefillMs}ms).`
       );
       eventBus.emitEvent('run_update', { runId, status: 'completed' });
     } catch (err) {
@@ -1174,6 +1193,15 @@ export class OrchestratorEngine {
         `UPDATE agent_runs SET status = $1, error_message = $2, finished_at = NOW() WHERE id = $3`,
         [isAbort ? 'aborted' : 'failed', msg.slice(0, 1000), runId]
       );
+      if (isAbort) {
+        // Pausa dell'operatore: il tentativo non dice nulla sul finding, restituisci verify_attempts.
+        // I crash di Ollama invece contano (il client ha gia ritentato una volta): anti-livelock se un
+        // finding fa crashare il modello in modo ripetibile.
+        await db.query(
+          `UPDATE findings SET verify_attempts = GREATEST(verify_attempts - 1, 0), updated_at = NOW() WHERE id = ANY($1::uuid[]) AND verifier_status = 'pending'`,
+          [pendingFindings.map((f) => f.id)]
+        );
+      }
       eventBus.log(isAbort ? 'warn' : 'error', `Verificatore ${isAbort ? 'interrotto' : 'fallito'}: ${msg}`);
     } finally {
       this.currentRunId = null;
