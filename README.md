@@ -4,10 +4,10 @@ Piattaforma autonoma multi-agente H24/7 (sola lettura) per analizzare codebase e
 
 ## Architettura
 - **3 container isolati (`docker-compose.yml`):**
-  - `ollama` — cap **26 GB RAM** (`memswap_limit: 26g`), `cpus: 4.0`, `cpu_shares: 256`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_KV_CACHE_TYPE=q8_0`, rete interna privata.
+  - `ollama` — cap **34 GB RAM** (`memswap_limit: 34g`: pesi + copia CPU_REPACK 16,3 GB + cache prompt di llama-server fino a 8 GB), `cpus: 4.0`, `cpu_shares: 256`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_KV_CACHE_TYPE=q8_0`, rete interna privata.
   - `postgres` (`pgvector:pg16`) — cap **1 GB RAM**, completamente separato dal Supabase di EWM.
   - `orchestrator` (Node 24 TS + React/Vite) — cap **1.5 GB RAM**, unica interfaccia esposta via HTTPS Coolify (`agents.ecowastemanagement.it`).
-- **Ciclo 1 → 2 → 3 → 4 → 5:** `Sicurezza` → `Flussi` → `Costi` → `Bug` → `Verificatore` (gate anti-falsi positivi con memoria dei falsi positivi archiviati).
+- **Ciclo 1 → 2 → 3 → 4 → 5:** `Sicurezza` → `Flussi` → `Costi` → `Bug` → `Verificatore` (gate anti-falsi positivi con memoria dei falsi positivi archiviati; verifica solo dalla gravità impostata in `verify_min_severity`, default medium).
 - **Ottimizzazioni CPU-only (`i7-7700`):**
   - *SQL Schema & RLS Compactor* deterministico (compila tutte le migration SQL in ordine cronologico).
   - *Vertical Slice* per dominio + *AST Chunker* per mega-file TypeScript/React.

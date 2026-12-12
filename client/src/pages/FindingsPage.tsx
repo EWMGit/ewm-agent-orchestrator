@@ -16,6 +16,7 @@ const VERIFIER: Record<VerifierStatus, { label: string; tint: Tint }> = {
   verified: { label: 'Verificato', tint: 'green' },
   pending: { label: 'Da verificare', tint: 'orange' },
   rejected: { label: 'Scartato', tint: 'red' },
+  skipped: { label: 'Non verificato', tint: 'gray' },
 };
 
 const TRIAGE_LABELS: Record<TriageStatus, string> = {
@@ -157,6 +158,7 @@ export function FindingsPage() {
               { value: 'verified', label: 'Verificati' },
               { value: 'pending', label: 'Da verificare' },
               { value: 'rejected', label: 'Scartati' },
+              { value: 'skipped', label: 'Non verificati' },
               { value: 'all', label: 'Tutti' },
             ]}
           />

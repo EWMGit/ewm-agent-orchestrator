@@ -1,8 +1,42 @@
-import type { Agent, OrchestratorDirective, WorkUnit } from '../types.js';
+import type { Agent, OrchestratorDirective, Severity, WorkUnit } from '../types.js';
 import type { PlannedTaskItem } from './runner.js';
 
 export const MAX_VERIFY_ATTEMPTS = 3;
 export const MAX_PLANNER_CANDIDATES = 25;
+
+const SEVERITY_RANK: Record<Severity, number> = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
+
+export function severityRank(s: Severity): number {
+  return SEVERITY_RANK[s] ?? SEVERITY_RANK.medium;
+}
+
+/**
+ * Destino di un nuovo finding in base alle soglie di gravita:
+ * - 'drop': non salvato (sotto store_min_severity)
+ * - 'skipped': salvato, va in triage senza passare dal Verificatore (sotto verify_min_severity)
+ * - 'pending': salvato e messo in coda di verifica
+ */
+export function classifyFindingSeverity(
+  severity: Severity,
+  thresholds: { verify_min_severity?: Severity | null; store_min_severity?: Severity | null }
+): 'drop' | 'skipped' | 'pending' {
+  const rank = severityRank(severity);
+  if (rank < severityRank(thresholds.store_min_severity ?? 'info')) return 'drop';
+  if (rank < severityRank(thresholds.verify_min_severity ?? 'info')) return 'skipped';
+  return 'pending';
+}
+
+/**
+ * Data in formato YYYY-MM-DD da un valore TIMESTAMPTZ.
+ * node-postgres restituisce le colonne TIMESTAMPTZ come Date (non stringhe): chiamare .slice() sul
+ * valore grezzo faceva fallire ogni pianificazione appena una work unit era stata analizzata.
+ */
+export function toIsoDay(value: Date | string | null | undefined): string | null {
+  if (value == null || value === '') return null;
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString().slice(0, 10);
+}
 
 /**
  * Seleziona un pool bilanciato di Work Units per il Planner AI garantendo quote dedicate:

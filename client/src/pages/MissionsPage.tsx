@@ -1,7 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { FolderGit2, Moon, Plus, RefreshCw, Sun } from 'lucide-react';
 import { api } from '../api/client';
-import type { Mission, SystemSettings, WorkUnit } from '../types';
+import type { Mission, Severity, SystemSettings, WorkUnit } from '../types';
+
+const SEVERITY_OPTIONS: Array<{ value: Severity; label: string }> = [
+  { value: 'info', label: 'Info (tutti)' },
+  { value: 'low', label: 'Basso' },
+  { value: 'medium', label: 'Medio' },
+  { value: 'high', label: 'Alto' },
+  { value: 'critical', label: 'Critico' },
+];
 import { Banner, Button, Field, IconTile, PageHeader, Section, Switch, cx } from '../ui';
 
 const SETTINGS_SAVED = 'Profilo risorse giorno/notte salvato.';
@@ -130,6 +138,8 @@ export function MissionsPage() {
         day_max_load: settings.day_max_load,
         night_max_load: settings.night_max_load,
         min_free_ram_gb: settings.min_free_ram_gb,
+        verify_min_severity: settings.verify_min_severity,
+        store_min_severity: settings.store_min_severity,
       });
       setSettings(res.settings);
       setMessageOk(true);
@@ -398,6 +408,30 @@ export function MissionsPage() {
                   onChange={(e) => setSettings({ ...settings, min_free_ram_gb: Number(e.target.value) })}
                   className="field text-right tabular"
                 />
+              </SettingRow>
+              <SettingRow id="set-verify-sev" label="Verifica automatica da gravità">
+                <select
+                  id="set-verify-sev"
+                  value={settings.verify_min_severity}
+                  onChange={(e) => setSettings({ ...settings, verify_min_severity: e.target.value as Severity })}
+                  className="field text-right"
+                >
+                  {SEVERITY_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+              </SettingRow>
+              <SettingRow id="set-store-sev" label="Salva finding da gravità">
+                <select
+                  id="set-store-sev"
+                  value={settings.store_min_severity}
+                  onChange={(e) => setSettings({ ...settings, store_min_severity: e.target.value as Severity })}
+                  className="field text-right"
+                >
+                  {SEVERITY_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
               </SettingRow>
             </div>
           </Section>

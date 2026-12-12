@@ -4,6 +4,7 @@ import { sanitizeUntrustedText } from '../security/guards.js';
 import { toolRegistry, type ToolExecutionContext } from '../tools/registry.js';
 import type { Agent, Finding, ResourceSnapshot, Severity } from '../types.js';
 import type { ContextPack } from '../adapters/types.js';
+import { toIsoDay } from './plannerLogic.js';
 
 const rawFindingSchema = z.object({
   // category viene ignorata dall'engine (forzata allo slug dell'agente): resta per compatibilita
@@ -54,6 +55,33 @@ export const SPECIALIST_OUTPUT_JSON_SCHEMA: Record<string, unknown> = {
   },
   required: ['findings'],
 };
+
+/** Structured output del Verificatore: finding_id vincolato agli id realmente in verifica. */
+export function buildVerifierOutputJsonSchema(findingIds: string[]): Record<string, unknown> {
+  return {
+    type: 'object',
+    properties: {
+      verdicts: {
+        type: 'array',
+        minItems: 1,
+        maxItems: Math.max(1, findingIds.length),
+        items: {
+          type: 'object',
+          properties: {
+            finding_id: { type: 'string', enum: findingIds },
+            verdict: { type: 'string', enum: ['verified', 'rejected'] },
+            severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'info'] },
+            confidence: { type: 'integer', minimum: 0, maximum: 100 },
+            notes: { type: 'string', maxLength: 600 },
+            suggested_fix: { type: 'string', maxLength: 600 },
+          },
+          required: ['finding_id', 'verdict', 'severity', 'confidence', 'notes'],
+        },
+      },
+    },
+    required: ['verdicts'],
+  };
+}
 
 const specialistResponseSchema = z.object({
   findings: z.array(rawFindingSchema).default([]),
@@ -137,6 +165,24 @@ export function extractJsonObject(text: string): unknown | null {
   return null;
 }
 
+/** Stima conservativa dei token del prompt (~3.2 caratteri per token su codice + italiano). */
+export function estimatePromptTokens(messages: OllamaMessage[], toolsJson = ''): number {
+  let chars = toolsJson.length;
+  for (const m of messages) {
+    chars += (m.content?.length ?? 0) + 16;
+    if (m.tool_calls) chars += JSON.stringify(m.tool_calls).length;
+  }
+  return Math.ceil(chars / 3.2);
+}
+
+/** Oltre questa frazione di num_ctx niente piu tool: si passa subito alla risposta finale. */
+export const TOOL_BUDGET_CTX_RATIO = 0.72;
+
+const FINAL_ANSWER_NUDGE =
+  'Ora hai raccolto le informazioni necessarie. Produci la risposta finale ESCLUSIVAMENTE in JSON valido, senza chiamare altri tool.';
+const REPAIR_NUDGE =
+  'La risposta precedente era vuota o non era JSON valido. Rispondi ora SOLO con il JSON finale richiesto, completo e valido.';
+
 async function runBoundedToolLoop(params: {
   agent: Agent;
   model: string;
@@ -145,10 +191,15 @@ async function runBoundedToolLoop(params: {
   toolCtx: ToolExecutionContext;
   /** Formato imposto sull'ultimo turno: 'json' oppure un JSON Schema (structured outputs). */
   finalFormat?: 'json' | Record<string, unknown>;
+  /** True se il contenuto e una risposta finale utilizzabile (JSON valido secondo lo schema dell'agente). */
+  isAcceptableFinal?: (content: string) => boolean;
 }): Promise<{ finalContent: string; metrics: AgentExecutionMetrics }> {
   const { agent, model, messages, resources, toolCtx } = params;
   const finalFormat = params.finalFormat ?? 'json';
+  const isAcceptableFinal = params.isAcceptableFinal ?? ((c: string) => extractJsonObject(c) !== null);
   const tools = toolRegistry.getDefinitionsFor(agent.allowed_tools);
+  const toolsJson = tools.length > 0 ? JSON.stringify(tools) : '';
+  const toolTokenBudget = Math.floor(resources.numCtx * TOOL_BUDGET_CTX_RATIO);
   const logs: AgentExecutionMetrics['logs'] = [];
 
   let promptTokens = 0;
@@ -158,20 +209,23 @@ async function runBoundedToolLoop(params: {
   let toolCallsCount = 0;
   let finalContent = '';
 
-  const maxTurns = Math.max(1, agent.max_tool_steps + 1);
+  const maxToolTurns = Math.max(0, agent.max_tool_steps);
+  let toolTurnsUsed = 0;
+  let finalMode = maxToolTurns === 0 || tools.length === 0;
+  let repairsLeft = 1;
 
-  for (let turn = 0; turn < maxTurns; turn++) {
-    const isLastTurn = turn === maxTurns - 1;
-    const allowTools = !isLastTurn && tools.length > 0;
-    // Su Ollama + Gemma 4, combinare think:true con format:'json' fa consumare num_predict al thinking lasciando content vuoto
-    const useThink = agent.use_thinking && !isLastTurn && turn > 0;
-
+  // Ogni iterazione e una chiamata a Ollama. Limite duro: turni tool + risposta finale + 1 riparazione.
+  const hardCap = maxToolTurns + 2;
+  for (let call = 0; call < hardCap; call++) {
     const res = await ollamaClient.chat({
       model,
       messages,
-      tools: allowTools ? tools : undefined,
-      think: useThink,
-      format: isLastTurn ? finalFormat : undefined,
+      // Le definizioni dei tool restano IDENTICHE su tutti i turni: stanno in testa al prompt e toglierle
+      // nell'ultimo turno invalidava tutta la cache KV (rielaborazione completa, fino a 15k token a ~9 tok/s).
+      tools: tools.length > 0 ? tools : undefined,
+      // Thinking solo nei turni intermedi con tool: su Gemma 4 think+format JSON lascia il content vuoto
+      think: agent.use_thinking && !finalMode && call > 0,
+      format: finalMode ? finalFormat : undefined,
       numCtx: resources.numCtx,
       numThread: resources.activeThreads,
       numPredict: agent.max_output_tokens,
@@ -183,11 +237,39 @@ async function runBoundedToolLoop(params: {
     prefillMs += res.metrics.prefillMs;
     evalMs += res.metrics.evalMs;
 
-    messages.push(res.message);
+    // Il thinking non viene rimandato nello storico: il template lo scarta comunque e cambierebbe il prefisso
+    const { thinking: _thinking, ...assistantMessage } = res.message;
+    messages.push(assistantMessage);
 
-    const calls = res.message.tool_calls ?? [];
-    if (calls.length === 0 || !allowTools) {
-      finalContent = res.message.content ?? '';
+    const calls = finalMode ? [] : (res.message.tool_calls ?? []);
+    if (calls.length === 0) {
+      const content = res.message.content ?? '';
+      if (isAcceptableFinal(content)) {
+        finalContent = content;
+        break;
+      }
+      finalContent = content;
+      if (!finalMode) {
+        // Turno intermedio senza tool ma senza JSON valido (es. risposta vuota): forza il turno finale strutturato
+        logs.push({
+          ts: new Date().toISOString(),
+          level: 'warn',
+          msg: `Risposta senza tool e senza JSON valido (${content.length} caratteri): forzo il turno finale JSON`,
+        });
+        finalMode = true;
+        messages.push({ role: 'user', content: FINAL_ANSWER_NUDGE });
+        continue;
+      }
+      if (repairsLeft > 0) {
+        repairsLeft--;
+        logs.push({
+          ts: new Date().toISOString(),
+          level: 'warn',
+          msg: `Risposta finale vuota o non valida (${content.length} caratteri): un tentativo di riparazione`,
+        });
+        messages.push({ role: 'user', content: REPAIR_NUDGE });
+        continue;
+      }
       break;
     }
 
@@ -206,12 +288,23 @@ async function runBoundedToolLoop(params: {
         content: result,
       });
     }
+    toolTurnsUsed++;
 
-    if (turn === maxTurns - 2) {
-      messages.push({
-        role: 'user',
-        content: 'Ora hai raccolto le informazioni necessarie. Produci la risposta finale ESCLUSIVAMENTE in JSON valido.',
-      });
+    const estimated = Math.max(
+      estimatePromptTokens(messages, toolsJson),
+      res.metrics.promptTokens + res.metrics.outputTokens
+    );
+    const budgetExceeded = estimated >= toolTokenBudget;
+    if (toolTurnsUsed >= maxToolTurns || budgetExceeded) {
+      if (budgetExceeded) {
+        logs.push({
+          ts: new Date().toISOString(),
+          level: 'warn',
+          msg: `Contesto a ~${estimated} token (soglia ${toolTokenBudget} su num_ctx ${resources.numCtx}): stop ai tool, risposta finale`,
+        });
+      }
+      finalMode = true;
+      messages.push({ role: 'user', content: FINAL_ANSWER_NUDGE });
     }
   }
 
@@ -244,7 +337,7 @@ export async function runOrchestratorPlanner(params: {
     unit_type: string;
     title: string;
     last_agent_order: number;
-    last_analyzed_at: string | null;
+    last_analyzed_at: Date | string | null;
     files_count: number;
     tables: string[];
   }>;
@@ -295,7 +388,7 @@ export async function runOrchestratorPlanner(params: {
   const unitsBlock = candidateUnits
     .map(
       (u) =>
-        `- unit_key="${sanitizeUntrustedText(u.unit_key, 120)}" [${u.unit_type}] "${sanitizeUntrustedText(u.title, 120)}" | file:${u.files_count} | tabelle:[${u.tables.slice(0, 4).map((t) => sanitizeUntrustedText(t, 40)).join(',')}] | stadio:${u.last_agent_order} | analizzato:${u.last_analyzed_at ? new Date(u.last_analyzed_at).toISOString().slice(0, 10) : 'MAI'}`
+        `- unit_key="${sanitizeUntrustedText(u.unit_key, 120)}" [${u.unit_type}] "${sanitizeUntrustedText(u.title, 120)}" | file:${u.files_count} | tabelle:[${u.tables.slice(0, 4).map((t) => sanitizeUntrustedText(t, 40)).join(',')}] | stadio:${u.last_agent_order} | analizzato:${toIsoDay(u.last_analyzed_at) ?? 'MAI'}`
     )
     .join('\n');
 
@@ -488,6 +581,7 @@ Massimo ${MAX_FINDINGS_PER_RUN} finding, solo i piu gravi e dimostrabili. Sii co
     resources,
     toolCtx,
     finalFormat: SPECIALIST_OUTPUT_JSON_SCHEMA,
+    isAcceptableFinal: (c) => specialistResponseSchema.safeParse(extractJsonObject(c)).success,
   });
 
   const parsedRaw = extractJsonObject(finalContent);
@@ -576,6 +670,11 @@ Restituisci ESCLUSIVAMENTE un JSON valido con un verdetto per OGNI finding_id:
     messages,
     resources,
     toolCtx,
+    finalFormat: buildVerifierOutputJsonSchema(pendingFindings.map((f) => f.id)),
+    isAcceptableFinal: (c) => {
+      const parsed = verifierResponseSchema.safeParse(extractJsonObject(c));
+      return parsed.success && parsed.data.verdicts.length > 0;
+    },
   });
 
   const parsedRaw = extractJsonObject(finalContent);

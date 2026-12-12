@@ -68,6 +68,8 @@ const updateSettingsSchema = z.object({
   day_max_load: z.coerce.number().min(0.5).max(32).optional(),
   night_max_load: z.coerce.number().min(0.5).max(32).optional(),
   min_free_ram_gb: z.coerce.number().min(2).max(60).optional(),
+  verify_min_severity: z.enum(['critical', 'high', 'medium', 'low', 'info']).optional(),
+  store_min_severity: z.enum(['critical', 'high', 'medium', 'low', 'info']).optional(),
 });
 
 controlRouter.patch('/settings', async (req, res) => {

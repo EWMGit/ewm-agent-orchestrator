@@ -1,5 +1,5 @@
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
-export type VerifierStatus = 'pending' | 'verified' | 'rejected';
+export type VerifierStatus = 'pending' | 'verified' | 'rejected' | 'skipped';
 export type TriageStatus = 'new' | 'confirmed' | 'false_positive' | 'resolved' | 'ignored';
 
 export interface User {
@@ -71,6 +71,8 @@ export interface SystemSettings {
   day_max_load: number;
   night_max_load: number;
   min_free_ram_gb: number;
+  verify_min_severity: Severity;
+  store_min_severity: Severity;
 }
 
 export interface Mission {
