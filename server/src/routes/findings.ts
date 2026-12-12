@@ -4,6 +4,178 @@ import { getPool } from '../db/pool.js';
 
 export const findingsRouter = Router();
 
+findingsRouter.get('/export', async (req, res) => {
+  const db = getPool();
+  const format =
+    req.query.format === 'json' || req.query.format === 'csv' || req.query.format === 'markdown'
+      ? req.query.format
+      : 'markdown';
+
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+
+  const addFilter = (sql: string, val: unknown) => {
+    params.push(val);
+    conditions.push(sql.replace('?', `$${params.length}`));
+  };
+
+  // Default: esporta tutti i bug VERIFICATI (a meno che non sia richiesto esplicitamente altro)
+  const verifierStatus =
+    typeof req.query.verifier_status === 'string' && req.query.verifier_status
+      ? req.query.verifier_status
+      : 'verified';
+  if (verifierStatus !== 'all') {
+    addFilter('f.verifier_status = ?', verifierStatus);
+  }
+  if (typeof req.query.mission_id === 'string' && req.query.mission_id) {
+    addFilter('f.mission_id = ?', req.query.mission_id);
+  }
+  if (typeof req.query.triage_status === 'string' && req.query.triage_status !== 'all') {
+    addFilter('f.triage_status = ?', req.query.triage_status);
+  }
+  if (typeof req.query.severity === 'string' && req.query.severity !== 'all') {
+    addFilter('f.severity = ?', req.query.severity);
+  }
+  if (typeof req.query.category === 'string' && req.query.category !== 'all') {
+    addFilter('f.category = ?', req.query.category);
+  }
+  if (typeof req.query.q === 'string' && req.query.q.trim()) {
+    params.push(`%${req.query.q.trim()}%`);
+    const idx = params.length;
+    conditions.push(`(f.title ILIKE $${idx} OR f.description ILIKE $${idx} OR f.target_ref ILIKE $${idx})`);
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const rowsRes = await db.query(
+    `
+    SELECT f.*, a.name AS agent_name, m.name AS mission_name
+    FROM findings f
+    LEFT JOIN agents a ON a.id = f.agent_id
+    LEFT JOIN missions m ON m.id = f.mission_id
+    ${where}
+    ORDER BY
+      CASE f.severity
+        WHEN 'critical' THEN 1
+        WHEN 'high' THEN 2
+        WHEN 'medium' THEN 3
+        WHEN 'low' THEN 4
+        ELSE 5
+      END,
+      f.last_seen_at DESC
+    LIMIT 5000
+    `,
+    params
+  );
+
+  const rows = rowsRes.rows;
+  const dateStamp = new Date().toISOString().slice(0, 10);
+
+  if (format === 'json') {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="ewm-bug-verificati-${dateStamp}.json"`
+    );
+    res.send(
+      JSON.stringify(
+        {
+          exported_at: new Date().toISOString(),
+          verifier_status: verifierStatus,
+          total: rows.length,
+          findings: rows,
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
+
+  if (format === 'csv') {
+    const csvEscape = (v: unknown) => {
+      const s = v == null ? '' : String(v);
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+    const headers = [
+      'id',
+      'severity',
+      'category',
+      'agent_name',
+      'verifier_status',
+      'confidence',
+      'triage_status',
+      'title',
+      'target_ref',
+      'description',
+      'suggested_fix',
+      'verifier_notes',
+      'occurrences_count',
+      'first_seen_at',
+      'last_seen_at',
+    ];
+    const lines = [
+      headers.join(','),
+      ...rows.map((r) => headers.map((h) => csvEscape(r[h])).join(',')),
+    ];
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="ewm-bug-verificati-${dateStamp}.csv"`
+    );
+    res.send('\uFEFF' + lines.join('\n'));
+    return;
+  }
+
+  // Default: Markdown strutturato pronto per review o AI
+  const mdLines: string[] = [
+    `# Export Bug Verificati — EWM Agent Orchestrator`,
+    ``,
+    `- **Data export:** ${new Date().toISOString()}`,
+    `- **Filtro verificatore:** \`${verifierStatus}\``,
+    `- **Totale finding:** ${rows.length}`,
+    ``,
+    `---`,
+    ``,
+  ];
+
+  rows.forEach((f, i) => {
+    mdLines.push(
+      `## ${i + 1}. [${String(f.severity).toUpperCase()}] ${f.title}`,
+      ``,
+      `- **Agente / Categoria:** ${f.agent_name ?? f.category} (\`${f.category}\`)`,
+      `- **Target:** \`${f.target_ref || '-'}\``,
+      `- **Verificatore:** \`${f.verifier_status}\` (confidenza ${f.confidence}%) | **Triage:** \`${f.triage_status}\` | **Occorrenze:** ${f.occurrences_count}`,
+      ``,
+      `### Descrizione`,
+      String(f.description || ''),
+      ``
+    );
+    if (f.evidence_json?.snippet) {
+      mdLines.push(
+        `### Evidenza (\`${f.evidence_json.file_path ?? f.target_ref ?? ''}\`)`,
+        '```',
+        String(f.evidence_json.snippet),
+        '```',
+        ``
+      );
+    }
+    if (f.suggested_fix) {
+      mdLines.push(`### Soluzione proposta`, String(f.suggested_fix), ``);
+    }
+    if (f.verifier_notes) {
+      mdLines.push(`### Note Verificatore`, String(f.verifier_notes), ``);
+    }
+    mdLines.push(`---`, ``);
+  });
+
+  res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="ewm-bug-verificati-${dateStamp}.md"`
+  );
+  res.send(mdLines.join('\n'));
+});
+
 findingsRouter.get('/', async (req, res) => {
   const db = getPool();
   const conditions: string[] = [];

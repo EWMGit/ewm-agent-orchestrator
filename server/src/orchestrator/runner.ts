@@ -295,7 +295,7 @@ export async function runOrchestratorPlanner(params: {
   const unitsBlock = candidateUnits
     .map(
       (u) =>
-        `- unit_key="${sanitizeUntrustedText(u.unit_key, 120)}" [${u.unit_type}] "${sanitizeUntrustedText(u.title, 120)}" | file:${u.files_count} | tabelle:[${u.tables.slice(0, 4).map((t) => sanitizeUntrustedText(t, 40)).join(',')}] | stadio:${u.last_agent_order} | analizzato:${u.last_analyzed_at ? u.last_analyzed_at.slice(0, 10) : 'MAI'}`
+        `- unit_key="${sanitizeUntrustedText(u.unit_key, 120)}" [${u.unit_type}] "${sanitizeUntrustedText(u.title, 120)}" | file:${u.files_count} | tabelle:[${u.tables.slice(0, 4).map((t) => sanitizeUntrustedText(t, 40)).join(',')}] | stadio:${u.last_agent_order} | analizzato:${u.last_analyzed_at ? new Date(u.last_analyzed_at).toISOString().slice(0, 10) : 'MAI'}`
     )
     .join('\n');
 
