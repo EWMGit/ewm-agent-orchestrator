@@ -24,14 +24,22 @@ findingsRouter.get('/export', async (req, res) => {
     typeof req.query.verifier_status === 'string' && req.query.verifier_status
       ? req.query.verifier_status
       : 'verified';
+  const triageStatus =
+    typeof req.query.triage_status === 'string' && req.query.triage_status
+      ? req.query.triage_status
+      : 'all';
+
   if (verifierStatus !== 'all') {
     addFilter('f.verifier_status = ?', verifierStatus);
   }
   if (typeof req.query.mission_id === 'string' && req.query.mission_id) {
     addFilter('f.mission_id = ?', req.query.mission_id);
   }
-  if (typeof req.query.triage_status === 'string' && req.query.triage_status !== 'all') {
-    addFilter('f.triage_status = ?', req.query.triage_status);
+  if (triageStatus !== 'all') {
+    addFilter('f.triage_status = ?', triageStatus);
+  } else if (verifierStatus === 'verified') {
+    // I finding gia risolti vengono esclusi dall'export dei verificati aperti
+    conditions.push(`f.triage_status <> 'resolved'`);
   }
   if (typeof req.query.severity === 'string' && req.query.severity !== 'all') {
     addFilter('f.severity = ?', req.query.severity);
@@ -186,14 +194,22 @@ findingsRouter.get('/', async (req, res) => {
     conditions.push(sql.replace('?', `$${params.length}`));
   };
 
+  const verifierQuery =
+    typeof req.query.verifier_status === 'string' ? req.query.verifier_status : 'all';
+  const triageQuery =
+    typeof req.query.triage_status === 'string' ? req.query.triage_status : 'all';
+
   if (typeof req.query.mission_id === 'string' && req.query.mission_id) {
     addFilter('f.mission_id = ?', req.query.mission_id);
   }
-  if (typeof req.query.verifier_status === 'string' && req.query.verifier_status !== 'all') {
-    addFilter('f.verifier_status = ?', req.query.verifier_status);
+  if (verifierQuery !== 'all') {
+    addFilter('f.verifier_status = ?', verifierQuery);
   }
-  if (typeof req.query.triage_status === 'string' && req.query.triage_status !== 'all') {
-    addFilter('f.triage_status = ?', req.query.triage_status);
+  if (triageQuery !== 'all') {
+    addFilter('f.triage_status = ?', triageQuery);
+  } else if (verifierQuery === 'verified') {
+    // Nella vista "Verificati" i finding gia marcati come risolti vengono nascosti (restano visibili scegliendo Triage: Risolto o Verificatore: Tutti)
+    conditions.push(`f.triage_status <> 'resolved'`);
   }
   if (typeof req.query.severity === 'string' && req.query.severity !== 'all') {
     addFilter('f.severity = ?', req.query.severity);
@@ -236,7 +252,7 @@ findingsRouter.get('/', async (req, res) => {
       `
       SELECT
         COUNT(*)::int AS total,
-        COUNT(*) FILTER (WHERE verifier_status = 'verified')::int AS verified,
+        COUNT(*) FILTER (WHERE verifier_status = 'verified' AND triage_status <> 'resolved')::int AS verified,
         COUNT(*) FILTER (WHERE verifier_status = 'pending')::int AS pending,
         COUNT(*) FILTER (WHERE verifier_status = 'rejected')::int AS rejected,
         COUNT(*) FILTER (WHERE verifier_status = 'verified' AND severity = 'critical' AND triage_status IN ('new', 'confirmed'))::int AS open_critical,
