@@ -70,6 +70,7 @@ const updateSettingsSchema = z.object({
   min_free_ram_gb: z.coerce.number().min(2).max(60).optional(),
   verify_min_severity: z.enum(['critical', 'high', 'medium', 'low', 'info']).optional(),
   store_min_severity: z.enum(['critical', 'high', 'medium', 'low', 'info']).optional(),
+  rescan_unchanged_days: z.coerce.number().int().min(0).max(365).optional(),
 });
 
 controlRouter.patch('/settings', async (req, res) => {

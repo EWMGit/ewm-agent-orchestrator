@@ -16,6 +16,8 @@ import type {
 } from '../types.js';
 import { eventBus } from './eventBus.js';
 import { computeFindingFingerprint } from './fingerprint.js';
+import { pickNextDeterministicWork, unitsWithPendingWork } from './coverage.js';
+import { computeFindingCodeHash } from './codeContext.js';
 import {
   buildRotatingFallbackTasks,
   classifyFindingSeverity,
@@ -31,6 +33,19 @@ import {
   runSpecialistAgent,
   runVerifierAgent,
 } from './runner.js';
+
+/**
+ * Il finding esistente era stato archiviato (falso positivo o ignorato) su un codice diverso da quello
+ * appena ri-segnalato. Senza hash registrato (finding precedenti a questa versione) non si riapre nulla:
+ * l'hash viene salvato ora e fara da riferimento per la prossima volta.
+ */
+const CODE_CHANGED_SINCE_DISMISSAL_SQL = `(findings.triage_status IN ('false_positive', 'ignored')
+  AND findings.evidence_json ? 'code_hash'
+  AND EXCLUDED.evidence_json ? 'code_hash'
+  AND findings.evidence_json->>'code_hash' <> EXCLUDED.evidence_json->>'code_hash')`;
+
+const REOPENED_NOTE =
+  'Riaperto automaticamente: era stato archiviato come falso positivo/ignorato, ma il codice della funzione e cambiato.';
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -206,6 +221,10 @@ export class OrchestratorEngine {
             WHEN work_units.content_hash <> EXCLUDED.content_hash THEN 0
             ELSE work_units.last_agent_order
           END,
+          analyzed_by = CASE
+            WHEN work_units.content_hash <> EXCLUDED.content_hash THEN '{}'::jsonb
+            ELSE work_units.analyzed_by
+          END,
           content_hash = EXCLUDED.content_hash,
           updated_at = NOW()
         `,
@@ -218,6 +237,29 @@ export class OrchestratorEngine {
           JSON.stringify(unit.metadata_json),
         ]
       );
+    }
+
+    // Rimuove le unita che non esistono piu (file esclusi, slice ridimensionati, file cancellati): senza
+    // questa pulizia resterebbero in rotazione per sempre. I finding restano (work_unit_id -> NULL).
+    const liveKeys = discovered.filter((u) => u.unit_type !== 'commit_diff').map((u) => u.unit_key);
+    if (liveKeys.length > 0) {
+      await db.query(
+        `
+        UPDATE orchestrator_tasks SET status = 'cancelled', result_summary = 'Work unit non piu presente', finished_at = NOW()
+        WHERE status = 'queued' AND work_unit_id IN (
+          SELECT id FROM work_units
+          WHERE mission_id = $1 AND unit_type <> 'commit_diff' AND NOT (unit_key = ANY($2::text[]))
+        )
+        `,
+        [mission.id, liveKeys]
+      );
+      const removed = await db.query(
+        `DELETE FROM work_units WHERE mission_id = $1 AND unit_type <> 'commit_diff' AND NOT (unit_key = ANY($2::text[]))`,
+        [mission.id, liveKeys]
+      );
+      if (removed.rowCount && removed.rowCount > 0) {
+        eventBus.log('info', `Rimosse ${removed.rowCount} work unit non piu presenti nel repository.`);
+      }
     }
 
     // Pota vecchi commit_diff gia analizzati (>14 giorni) per evitare accumulo infinito in work_units
@@ -403,13 +445,31 @@ export class OrchestratorEngine {
             }
           }
 
+          // Solo le unita con almeno un agente che non ha ancora analizzato il codice attuale: se non ce ne
+          // sono, niente chiamata al Planner (era un run LLM a vuoto) e l'orchestrator resta in attesa.
+          const unitsRes = await db.query<WorkUnit>(
+            `SELECT * FROM work_units WHERE mission_id = $1 ORDER BY CASE WHEN unit_type = 'commit_diff' THEN 0 WHEN unit_type = 'worker' THEN 1 ELSE 2 END, last_analyzed_at ASC NULLS FIRST, unit_key ASC`,
+            [mission.id]
+          );
+          const manualPlanner = manualJob?.agentId === orchestratorAgent.id;
+          const coverage = unitsWithPendingWork(
+            unitsRes.rows,
+            specialists,
+            new Date(),
+            settings.rescan_unchanged_days ?? 30
+          );
           this.replanRequestedMissions.delete(mission.id);
+          if (coverage.units.length === 0 && !manualPlanner) {
+            continue;
+          }
           await this.runOrchestratorPlanningStage(
             mission,
             orchestratorAgent,
             specialists,
             settings,
-            manualJob ? 'manual' : 'sweep'
+            manualJob ? 'manual' : 'sweep',
+            coverage.units.length > 0 ? coverage.units : unitsRes.rows,
+            coverage.units.length > 0 ? coverage.dueByUnitId : null
           );
           return true;
         }
@@ -449,6 +509,26 @@ export class OrchestratorEngine {
       }
 
       // 3. Fallback deterministico (se 0. AI Orchestrator e spento o esecuzione manuale diretta su uno specialista)
+      if (!manualJob) {
+        const unitsRes = await db.query<WorkUnit>('SELECT * FROM work_units WHERE mission_id = $1', [mission.id]);
+        const next = pickNextDeterministicWork(
+          unitsRes.rows,
+          specialists,
+          new Date(),
+          settings.rescan_unchanged_days ?? 30
+        );
+        if (!next) continue;
+        await this.runSpecialistStage(
+          mission,
+          next.agent,
+          next.unit,
+          settings,
+          next.unit.unit_type === 'commit_diff' ? 'commit' : 'sweep',
+          null
+        );
+        return true;
+      }
+
       const maxSpecialistOrder = specialists[specialists.length - 1].cycle_order;
       const unitRes = manualJob?.workUnitId
         ? await db.query<WorkUnit>(
@@ -504,7 +584,9 @@ export class OrchestratorEngine {
     orchestratorAgent: Agent,
     specialists: Agent[],
     settings: SystemSettings,
-    trigger: TriggerType
+    trigger: TriggerType,
+    allUnits: WorkUnit[],
+    dueByUnitId: Map<string, Agent[]> | null
   ): Promise<void> {
     const db = getPool();
     const adapter = this.adapters.get(mission.adapter_type);
@@ -532,14 +614,10 @@ export class OrchestratorEngine {
     await this.broadcastStatus();
 
     try {
-      const [directivesRes, allUnitsRes, recentTasksRes, recentFindingsRes, lastPlanRes] =
+      const [directivesRes, recentTasksRes, recentFindingsRes, lastPlanRes] =
         await Promise.all([
           db.query<OrchestratorDirective>(
             `SELECT * FROM orchestrator_directives WHERE mission_id = $1 AND active = TRUE ORDER BY CASE WHEN priority = 'high' THEN 0 ELSE 1 END, created_at DESC LIMIT 8`,
-            [mission.id]
-          ),
-          db.query<WorkUnit>(
-            `SELECT * FROM work_units WHERE mission_id = $1 ORDER BY CASE WHEN unit_type = 'commit_diff' THEN 0 WHEN unit_type = 'worker' THEN 1 ELSE 2 END, last_analyzed_at ASC NULLS FIRST, unit_key ASC`,
             [mission.id]
           ),
           db.query<{
@@ -577,7 +655,6 @@ export class OrchestratorEngine {
         ]);
 
       const directives = directivesRes.rows;
-      const allUnits = allUnitsRes.rows;
 
       // Quote bilanciate per categoria: garantisce che gli slice non vengano mai schiacciati da commit_diff/worker
       const prioritizedUnits = selectCandidateUnitsForPlanner(allUnits, directives);
@@ -606,6 +683,7 @@ export class OrchestratorEngine {
           tables: Array.isArray(u.metadata_json.tables)
             ? (u.metadata_json.tables as string[])
             : [],
+          due_agents: dueByUnitId ? (dueByUnitId.get(u.id) ?? []).map((a) => a.slug) : null,
         })),
         recentTasks: recentTasksRes.rows,
         recentFindings: recentFindingsRes.rows,
@@ -619,7 +697,10 @@ export class OrchestratorEngine {
         plan?.tasks ?? [],
         specialists,
         prioritizedUnits,
-        validFindingIds
+        validFindingIds,
+        dueByUnitId
+          ? (agent, unit) => (dueByUnitId.get(unit.id) ?? []).some((a) => a.id === agent.id)
+          : undefined
       );
 
       for (const reason of rejectedReasons) {
@@ -630,7 +711,13 @@ export class OrchestratorEngine {
       const finalTasks =
         accepted.length > 0
           ? accepted
-          : buildRotatingFallbackTasks(specialists, prioritizedUnits, this.fallbackRotationIndex++, 2);
+          : buildRotatingFallbackTasks(
+              specialists,
+              prioritizedUnits,
+              this.fallbackRotationIndex++,
+              2,
+              dueByUnitId ?? undefined
+            );
 
       const strategicSummary =
         accepted.length > 0 && plan?.strategic_summary
@@ -722,15 +809,12 @@ export class OrchestratorEngine {
         if (failures >= 2) {
           this.consecutivePlannerFailures.set(mission.id, 0);
           try {
-            const unitsRes = await db.query<WorkUnit>(
-              'SELECT * FROM work_units WHERE mission_id = $1 ORDER BY last_analyzed_at ASC NULLS FIRST LIMIT 20',
-              [mission.id]
-            );
             const fallback = buildRotatingFallbackTasks(
               specialists,
-              unitsRes.rows,
+              allUnits.slice(0, 20),
               this.fallbackRotationIndex++,
-              2
+              2,
+              dueByUnitId ?? undefined
             );
             for (const item of fallback) {
               await db.query(
@@ -855,6 +939,7 @@ export class OrchestratorEngine {
       const insertedTitles: string[] = [];
       const workspaceRoot = adapter.getWorkspaceRoot(mission);
       let belowThresholdCount = 0;
+      let reopenedCount = 0;
       for (const f of findings) {
         // Soglie di gravita: sotto store_min_severity il finding non si salva, sotto verify_min_severity
         // va in triage senza consumare tempo del Verificatore
@@ -888,6 +973,14 @@ export class OrchestratorEngine {
             continue;
           }
           targetRef = resolved.targetRef;
+          // Hash della funzione che contiene il finding: se un falso positivo viene ri-segnalato su codice
+          // diverso da quello archiviato, torna in verifica invece di restare nascosto per sempre.
+          const codeHash = await computeFindingCodeHash(
+            workspaceRoot,
+            resolved.filePath,
+            resolved.lineStart,
+            resolved.lineEnd
+          );
           evidence = {
             kind: 'code',
             file_path: resolved.filePath,
@@ -895,6 +988,7 @@ export class OrchestratorEngine {
             line_end: resolved.lineEnd,
             symbol: f.symbol,
             snippet: resolved.snippet,
+            ...(codeHash ? { code_hash: codeHash } : {}),
           };
         } else {
           targetRef = f.target_ref || unit.unit_key;
@@ -908,7 +1002,7 @@ export class OrchestratorEngine {
           title: f.title,
         });
 
-        const upsert = await db.query<{ id: string; inserted: boolean }>(
+        const upsert = await db.query<{ id: string; inserted: boolean; reopened: boolean }>(
           `
           INSERT INTO findings (
             mission_id, run_id, agent_id, work_unit_id, fingerprint,
@@ -919,8 +1013,17 @@ export class OrchestratorEngine {
           ON CONFLICT (mission_id, fingerprint) DO UPDATE SET
             occurrences_count = findings.occurrences_count + 1,
             last_seen_at = NOW(),
-            updated_at = NOW()
-          RETURNING id, (xmax = 0) AS inserted
+            updated_at = NOW(),
+            evidence_json = CASE
+              WHEN EXCLUDED.evidence_json ? 'code_hash' THEN EXCLUDED.evidence_json
+              ELSE findings.evidence_json
+            END,
+            triage_status = CASE WHEN ${CODE_CHANGED_SINCE_DISMISSAL_SQL} THEN 'new' ELSE findings.triage_status END,
+            verifier_status = CASE WHEN ${CODE_CHANGED_SINCE_DISMISSAL_SQL} THEN EXCLUDED.verifier_status ELSE findings.verifier_status END,
+            verify_attempts = CASE WHEN ${CODE_CHANGED_SINCE_DISMISSAL_SQL} THEN 0 ELSE findings.verify_attempts END,
+            verifier_notes = CASE WHEN ${CODE_CHANGED_SINCE_DISMISSAL_SQL} THEN $16 ELSE findings.verifier_notes END,
+            suggested_fix = CASE WHEN ${CODE_CHANGED_SINCE_DISMISSAL_SQL} THEN NULL ELSE findings.suggested_fix END
+          RETURNING id, (xmax = 0) AS inserted, (triage_status = 'new' AND verifier_notes = $16) AS reopened
           `,
           [
             mission.id,
@@ -940,8 +1043,17 @@ export class OrchestratorEngine {
             destiny === 'skipped'
               ? `Non verificato automaticamente: gravita ${severity} sotto la soglia di verifica (${settings.verify_min_severity}).`
               : null,
+            REOPENED_NOTE,
           ]
         );
+        if (upsert.rows[0] && !upsert.rows[0].inserted && upsert.rows[0].reopened) {
+          reopenedCount++;
+          metrics.logs.push({
+            ts: new Date().toISOString(),
+            level: 'info',
+            msg: `Finding archiviato come falso positivo riaperto (codice cambiato): ${f.title.slice(0, 120)}`,
+          });
+        }
         if (upsert.rows[0]?.inserted) {
           insertedCount++;
           insertedTitles.push(`[${f.severity.toUpperCase()}] ${f.title}`);
@@ -982,10 +1094,11 @@ export class OrchestratorEngine {
         UPDATE work_units
         SET last_agent_order = GREATEST(last_agent_order, $1),
             last_analyzed_at = NOW(),
+            analyzed_by = COALESCE(analyzed_by, '{}'::jsonb) || jsonb_build_object($3::text, NOW()),
             updated_at = NOW()
-        WHERE id = $2
+        WHERE id = $2 AND content_hash = $4
         `,
-        [agent.cycle_order, unit.id]
+        [agent.cycle_order, unit.id, agent.slug, unit.content_hash]
       );
 
       if (assignedTask) {
@@ -1002,7 +1115,7 @@ export class OrchestratorEngine {
 
       eventBus.log(
         'info',
-        `Completato ${agent.name} su "${targetLabel}": ${insertedCount} nuovi finding${droppedCount > 0 ? `, ${droppedCount} scartati (file/righe inesistenti)` : ""}${belowThresholdCount > 0 ? `, ${belowThresholdCount} sotto soglia di gravita` : ""} (${metrics.tokensPerSec} tok/s, prefill ${metrics.prefillMs}ms).`
+        `Completato ${agent.name} su "${targetLabel}": ${insertedCount} nuovi finding${droppedCount > 0 ? `, ${droppedCount} scartati (file/righe inesistenti)` : ""}${belowThresholdCount > 0 ? `, ${belowThresholdCount} sotto soglia di gravita` : ""}${reopenedCount > 0 ? `, ${reopenedCount} falsi positivi riaperti (codice cambiato)` : ""} (${metrics.tokensPerSec} tok/s, prefill ${metrics.prefillMs}ms).`
       );
       eventBus.emitEvent('run_update', { runId, status: 'completed' });
     } catch (err) {

@@ -140,6 +140,7 @@ export function MissionsPage() {
         min_free_ram_gb: settings.min_free_ram_gb,
         verify_min_severity: settings.verify_min_severity,
         store_min_severity: settings.store_min_severity,
+        rescan_unchanged_days: settings.rescan_unchanged_days,
       });
       setSettings(res.settings);
       setMessageOk(true);
@@ -432,6 +433,18 @@ export function MissionsPage() {
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
                 </select>
+              </SettingRow>
+              <SettingRow id="set-rescan-days" label="Rianalizza codice invariato dopo (giorni, 0 = mai)">
+                <input
+                  id="set-rescan-days"
+                  type="number"
+                  min={0}
+                  max={365}
+                  step={1}
+                  value={settings.rescan_unchanged_days ?? 30}
+                  onChange={(e) => setSettings({ ...settings, rescan_unchanged_days: Number(e.target.value) })}
+                  className="field text-right tabular"
+                />
               </SettingRow>
             </div>
           </Section>

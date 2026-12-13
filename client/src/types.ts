@@ -73,6 +73,7 @@ export interface SystemSettings {
   min_free_ram_gb: number;
   verify_min_severity: Severity;
   store_min_severity: Severity;
+  rescan_unchanged_days: number;
 }
 
 export interface Mission {

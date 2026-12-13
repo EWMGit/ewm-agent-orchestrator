@@ -23,6 +23,8 @@ export interface SystemSettings {
   verify_min_severity: Severity;
   /** Sotto questa gravita il finding non viene salvato. */
   store_min_severity: Severity;
+  /** Dopo quanti giorni un agente rianalizza un'unita il cui codice non e cambiato (0 = mai). */
+  rescan_unchanged_days: number;
   updated_at: string;
 }
 
@@ -31,6 +33,8 @@ export interface GitCodebaseMissionConfig {
   branch: string;
   local_path?: string;
   exclude_globs?: string[];
+  /** Applica anche le esclusioni di default (docs/, _demo*, ios/android, JSON di dati). Default true. */
+  use_default_excludes?: boolean;
   max_pack_chars?: number;
   /** Compressione del codice nel Context Pack e in read_lines (default true). */
   compress_code?: boolean;
@@ -117,6 +121,8 @@ export interface WorkUnit {
   last_agent_order: number;
   /** TIMESTAMPTZ: node-postgres restituisce un oggetto Date, non una stringa. */
   last_analyzed_at: Date | string | null;
+  /** slug agente -> ISO timestamp dell'ultima analisi del contenuto attuale (azzerato quando cambia l'hash). */
+  analyzed_by?: Record<string, string> | null;
   created_at: string;
   updated_at: string;
 }

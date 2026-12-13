@@ -143,7 +143,9 @@ export function resolvePlannedTasksStrict(
   plannedItems: PlannedTaskItem[],
   specialists: Agent[],
   candidateUnits: WorkUnit[],
-  validFindingIds: Set<string>
+  validFindingIds: Set<string>,
+  /** Se presente, rifiuta le coppie (agente, unita) gia analizzate sul codice attuale, salvo follow-up di un finding. */
+  isAgentDue?: (agent: Agent, unit: WorkUnit) => boolean
 ): { accepted: ResolvedPlannedTask[]; rejectedReasons: string[] } {
   const specialistBySlug = new Map(specialists.map((s) => [s.slug.toLowerCase(), s]));
   const candidateByKey = new Map(candidateUnits.map((u) => [u.unit_key, u]));
@@ -167,6 +169,16 @@ export function resolvePlannedTasksStrict(
       continue;
     }
 
+    const parentFindingId =
+      item.parent_finding_id && validFindingIds.has(item.parent_finding_id)
+        ? item.parent_finding_id
+        : null;
+
+    if (isAgentDue && !parentFindingId && !isAgentDue(agent, unit)) {
+      rejectedReasons.push(`${agent.slug} ha gia analizzato ${unit.unit_key} e il codice non e cambiato`);
+      continue;
+    }
+
     const pairKey = `${agent.id}:${unit.id}`;
     if (dedupePair.has(pairKey)) {
       rejectedReasons.push(`task duplicato per (${agent.slug}, ${unit.unit_key})`);
@@ -174,10 +186,6 @@ export function resolvePlannedTasksStrict(
     }
     dedupePair.add(pairKey);
 
-    const parentFindingId =
-      item.parent_finding_id && validFindingIds.has(item.parent_finding_id)
-        ? item.parent_finding_id
-        : null;
 
     accepted.push({
       agent,
@@ -201,15 +209,20 @@ export function buildRotatingFallbackTasks(
   specialists: Agent[],
   candidateUnits: WorkUnit[],
   rotationIndex: number,
-  count = 2
+  count = 2,
+  /** Se presente, per ogni unita si sceglie solo tra gli agenti che non l'hanno ancora analizzata. */
+  dueAgentsByUnitId?: Map<string, Agent[]>
 ): ResolvedPlannedTask[] {
   if (specialists.length === 0 || candidateUnits.length === 0) return [];
 
   const tasks: ResolvedPlannedTask[] = [];
   const total = Math.min(count, specialists.length);
   for (let i = 0; i < total; i++) {
-    const agent = specialists[(rotationIndex + i) % specialists.length];
     const unit = candidateUnits[i % candidateUnits.length];
+    const pool = dueAgentsByUnitId ? dueAgentsByUnitId.get(unit.id) ?? [] : specialists;
+    if (pool.length === 0) continue;
+    const agent = pool[(rotationIndex + i) % pool.length];
+    if (tasks.some((t) => t.agent.id === agent.id && t.unit.id === unit.id)) continue;
     tasks.push({
       agent,
       unit,
