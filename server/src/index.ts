@@ -14,6 +14,7 @@ import { authRouter } from './routes/auth.js';
 import { controlRouter } from './routes/control.js';
 import { externalRouter } from './routes/external.js';
 import { findingsRouter } from './routes/findings.js';
+import { mcpRouter } from './routes/mcp.js';
 import { missionsRouter } from './routes/missions.js';
 import { orchestratorRouter } from './routes/orchestrator.js';
 import { runsRouter } from './routes/runs.js';
@@ -54,6 +55,9 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  // Remote MCP Server + OAuth 2.0 Discovery/PKCE/DCR (/.well-known/*, /oauth/*, /mcp)
+  app.use('/', mcpRouter);
+
   // Auth routes
   app.use('/api/auth', authRouter);
 
@@ -73,7 +77,7 @@ async function bootstrap(): Promise<void> {
   const clientDist = path.resolve(__dirname, '../../client/dist');
   if (fs.existsSync(clientDist)) {
     app.use(express.static(clientDist));
-    app.get(/^\/(?!api\/).*/, (_req, res) => {
+    app.get(/^\/(?!api\/|mcp\b|oauth\/|\.well-known\/).*/, (_req, res) => {
       res.sendFile(path.join(clientDist, 'index.html'));
     });
   }
