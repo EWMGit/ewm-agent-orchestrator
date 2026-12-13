@@ -13,6 +13,8 @@ import {
   formatRawNumberedLines,
 } from './codeCompressor.js';
 import type { GitCodebaseMissionConfig, Mission } from '../types.js';
+import { chunkSourceFile, findEnclosingBlock, type SourceSegment } from './codeStructure.js';
+import { buildPathFilter, type PathFilter } from './pathFilters.js';
 import {
   compileSqlMigrations,
   formatTableSchemaSummary,
@@ -54,8 +56,8 @@ function normalizeDomainSlug(raw: string): string {
 }
 
 /**
- * Chunking AST-aware di file TypeScript/TSX molto lunghi (es. >450 righe)
- * per evitare prefill lenti su CPU e rispettare il budget token.
+ * Chunking AST-aware di file lunghi: taglia sul confine meno profondo (top-level, poi metodi/istruzioni
+ * annidate, poi elementi JSX), cosi anche un componente React da 600 righe non viene spezzato a righe fisse.
  */
 export function chunkTypeScriptFile(
   content: string,
@@ -63,51 +65,62 @@ export function chunkTypeScriptFile(
   maxLinesPerChunk = 380
 ): Array<{ startLine: number; endLine: number; text: string }> {
   const lines = content.split(/\r?\n/);
-  if (lines.length <= maxLinesPerChunk) {
-    return [{ startLine: 1, endLine: lines.length, text: formatNumberedLines(lines, 1) }];
-  }
+  return chunkSourceFile(content, filePath, maxLinesPerChunk).map((seg) => ({
+    startLine: seg.startLine,
+    endLine: seg.endLine,
+    text: formatNumberedLines(lines.slice(seg.startLine - 1, seg.endLine), seg.startLine),
+  }));
+}
 
-  // Trova i confini top-level via TypeScript Compiler API (read-only, zero esecuzione)
-  const boundaries: number[] = [1];
-  try {
-    const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, false);
-    for (const stmt of sf.statements) {
-      const { line } = sf.getLineAndCharacterOfPosition(stmt.getStart(sf));
-      const oneBased = line + 1;
-      if (oneBased > 1) boundaries.push(oneBased);
+/** Righe massime di un segmento di file in una work unit. */
+export const SEGMENT_MAX_LINES = 320;
+/** File piu grandi di cosi (tipicamente generati o bundle) non vengono analizzati. */
+const MAX_SOURCE_FILE_BYTES = 1024 * 1024;
+/** Intestazione "## FILE ..." e recinto markdown di ogni segmento nel pack. */
+const SEGMENT_OVERHEAD_CHARS = 160;
+
+export interface UnitSegment {
+  file: string;
+  start: number;
+  end: number;
+  total: number;
+}
+
+interface MeasuredSegment extends UnitSegment {
+  chars: number;
+  hash: string;
+}
+
+/**
+ * Raggruppa i segmenti in unita che stanno nel budget del Context Pack: niente piu file saltati in
+ * silenzio a fine budget. Un segmento piu grande del budget forma un'unita da solo.
+ */
+export function packSegmentsIntoUnits<T extends { file: string; chars: number }>(
+  segments: T[],
+  budgetChars: number,
+  maxFilesPerUnit: number
+): T[][] {
+  const units: T[][] = [];
+  let current: T[] = [];
+  let currentChars = 0;
+  let currentFiles = new Set<string>();
+  for (const seg of segments) {
+    const addsFile = !currentFiles.has(seg.file);
+    const wouldExceed =
+      current.length > 0 &&
+      (currentChars + seg.chars > budgetChars || (addsFile && currentFiles.size >= maxFilesPerUnit));
+    if (wouldExceed) {
+      units.push(current);
+      current = [];
+      currentChars = 0;
+      currentFiles = new Set();
     }
-  } catch {
-    // fallback a chunking per righe fisse
+    current.push(seg);
+    currentChars += seg.chars;
+    currentFiles.add(seg.file);
   }
-
-  const chunks: Array<{ startLine: number; endLine: number; text: string }> = [];
-  let chunkStart = 1;
-
-  while (chunkStart <= lines.length) {
-    const idealEnd = Math.min(lines.length, chunkStart + maxLinesPerChunk - 1);
-    let chosenEnd = idealEnd;
-
-    if (idealEnd < lines.length) {
-      // Cerca il confine AST piu vicino prima di idealEnd (almeno 180 righe)
-      const candidates = boundaries.filter(
-        (b) => b > chunkStart + 160 && b <= idealEnd + 1
-      );
-      if (candidates.length > 0) {
-        chosenEnd = candidates[candidates.length - 1] - 1;
-      }
-    }
-
-    const slice = lines.slice(chunkStart - 1, chosenEnd);
-    chunks.push({
-      startLine: chunkStart,
-      endLine: chosenEnd,
-      text: formatNumberedLines(slice, chunkStart),
-    });
-
-    chunkStart = chosenEnd + 1;
-  }
-
-  return chunks;
+  if (current.length > 0) units.push(current);
+  return units;
 }
 
 function formatNumberedLines(lines: string[], startLine: number): string {
@@ -118,16 +131,16 @@ function formatNumberedLines(lines: string[], startLine: number): string {
  * Controlli statici deterministici zero-install & zero-exec sul contenuto dei file del Context Pack.
  */
 export function runDeterministicStaticChecks(
-  files: Array<{ relPath: string; content: string }>
+  files: Array<{ relPath: string; content: string; startLine?: number }>
 ): string[] {
   const hints: string[] = [];
 
-  for (const { relPath, content } of files) {
+  for (const { relPath, content, startLine } of files) {
     const lines = content.split(/\r?\n/);
     let anyCount = 0;
 
     lines.forEach((line, idx) => {
-      const ln = idx + 1;
+      const ln = (startLine ?? 1) + idx;
       if (/(service_role|sk_live_|ghp_[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN (RSA |EC )?PRIVATE KEY-----)/.test(line)) {
         hints.push(`[SECRET?] ${relPath}:${ln} — possibile credenziale o chiave sensibile nel sorgente`);
       }
@@ -159,6 +172,8 @@ export function runDeterministicStaticChecks(
 export class GitCodebaseAdapter implements SourceAdapter {
   public readonly type = 'git_codebase';
   private schemaCache = new Map<string, CachedSchema>();
+  /** Discovery per commit: rileggere e misurare ~800 file costa ~1 s di CPU, inutile se il commit e lo stesso. */
+  private discoveryCache = new Map<string, { key: string; units: DiscoveredWorkUnit[] }>();
 
   public getWorkspaceRoot(mission: Mission): string {
     const cfg = mission.config_json as GitCodebaseMissionConfig;
@@ -338,7 +353,7 @@ export class GitCodebaseAdapter implements SourceAdapter {
     return null;
   }
 
-  private async walkSourceFiles(rootDir: string, relBase = ''): Promise<string[]> {
+  private async walkSourceFiles(rootDir: string, filter: PathFilter, relBase = ''): Promise<string[]> {
     const results: string[] = [];
     const currentDir = path.join(rootDir, relBase);
     let entries;
@@ -357,28 +372,112 @@ export class GitCodebaseAdapter implements SourceAdapter {
         if (rel.endsWith('supabase/migrations')) continue;
         // Salta cartelle test
         if (entry.name === 'test' || entry.name === 'tests' || entry.name === '__tests__') continue;
-        const nested = await this.walkSourceFiles(rootDir, rel);
+        if (filter.excludesDir(rel)) continue;
+        const nested = await this.walkSourceFiles(rootDir, filter, rel);
         results.push(...nested);
       } else if (entry.isFile()) {
         const ext = path.extname(entry.name);
         if (!CODE_EXTENSIONS.has(ext)) continue;
         if (/\.(test|spec)\.(ts|tsx|js|jsx)$/.test(entry.name)) continue;
         if (entry.name === 'package-lock.json') continue;
+        if (filter.excludesFile(rel)) continue;
         results.push(rel);
       }
     }
     return results;
   }
 
+  /** Segmenti misurati (caratteri effettivi nel pack dopo la compressione) di un gruppo di file. */
+  private async measureSegments(
+    workspaceRoot: string,
+    files: string[],
+    compressCode: boolean
+  ): Promise<MeasuredSegment[]> {
+    const out: MeasuredSegment[] = [];
+    for (const relPath of files) {
+      let content: string;
+      try {
+        const fullPath = await safeResolveInsideReal(workspaceRoot, relPath);
+        const st = await fs.stat(fullPath);
+        if (st.size > MAX_SOURCE_FILE_BYTES) continue;
+        content = await fs.readFile(fullPath, 'utf8');
+      } catch {
+        continue;
+      }
+      const lines = content.split(/\r?\n/);
+      for (const seg of chunkSourceFile(content, relPath, SEGMENT_MAX_LINES)) {
+        const segLines = lines.slice(seg.startLine - 1, seg.endLine);
+        const text = compressCode
+          ? compressLinesForAudit(segLines, seg.startLine, defaultCompressOptions(relPath)).text
+          : formatRawNumberedLines(segLines, seg.startLine);
+        out.push({
+          file: relPath,
+          start: seg.startLine,
+          end: seg.endLine,
+          total: lines.length,
+          chars: text.length + SEGMENT_OVERHEAD_CHARS,
+          hash: sha256(`${relPath}:${seg.startLine}-${seg.endLine}\n${segLines.join('\n')}`),
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Crea le unita (una o piu "parti") di un gruppo di file, dimensionate sul budget reale del pack. */
+  private buildPackedUnits(params: {
+    keyBase: string;
+    titleBase: string;
+    unitType: 'slice' | 'worker';
+    segments: MeasuredSegment[];
+    budgetChars: number;
+    maxFilesPerUnit: number;
+    extraMetadata: Record<string, unknown>;
+  }): DiscoveredWorkUnit[] {
+    const groups = packSegmentsIntoUnits(params.segments, params.budgetChars, params.maxFilesPerUnit);
+    return groups.map((group, idx) => {
+      const multi = groups.length > 1;
+      const files = Array.from(new Set(group.map((g) => g.file)));
+      const segments: UnitSegment[] = group.map(({ file, start, end, total }) => ({ file, start, end, total }));
+      return {
+        unit_key: `${params.keyBase}${multi ? `-p${idx + 1}` : ''}`,
+        unit_type: params.unitType,
+        title: `${params.titleBase}${multi ? ` (parte ${idx + 1}/${groups.length})` : ''}`,
+        content_hash: sha256(group.map((g) => g.hash).join('|') + JSON.stringify(params.extraMetadata)),
+        metadata_json: { ...params.extraMetadata, files, segments },
+      };
+    });
+  }
+
   /**
    * Scopre Work Units ottimizzate per CPU-only:
    * - Worker & Auth/Middleware critici
-   * - Vertical Slices per dominio (server module + client service + pagine React chunkate + tabelle SQL correlate)
+   * - Vertical Slices per dominio (server module + client service + pagine React + tabelle SQL correlate)
+   * Ogni file lungo e diviso in segmenti AST e ogni unita e dimensionata sul budget reale del Context Pack:
+   * tutto il codice incluso finisce davvero davanti al modello.
    */
   public async discoverWorkUnits(mission: Mission): Promise<DiscoveredWorkUnit[]> {
+    const cfg = mission.config_json as GitCodebaseMissionConfig;
+    // In modalita cartella locale i file cambiano senza commit: niente cache
+    const cacheKey = cfg.local_path ? null : `${mission.last_cursor ?? ''}|${JSON.stringify(cfg)}`;
+    const cached = this.discoveryCache.get(mission.id);
+    if (cacheKey && cached && cached.key === cacheKey) {
+      return cached.units.map((u) => ({ ...u, metadata_json: { ...u.metadata_json } }));
+    }
+    const units = await this.discoverWorkUnitsUncached(mission);
+    if (cacheKey) this.discoveryCache.set(mission.id, { key: cacheKey, units });
+    return units.map((u) => ({ ...u, metadata_json: { ...u.metadata_json } }));
+  }
+
+  private async discoverWorkUnitsUncached(mission: Mission): Promise<DiscoveredWorkUnit[]> {
+    const cfg = mission.config_json as GitCodebaseMissionConfig;
     const workspaceRoot = this.getWorkspaceRoot(mission);
-    const allFiles = await this.walkSourceFiles(workspaceRoot);
+    const filter = buildPathFilter(cfg);
+    const allFiles = await this.walkSourceFiles(workspaceRoot, filter);
     const schema = await this.getCompiledSqlSchema(mission);
+    const compressCode = cfg.compress_code !== false;
+    const maxChars = cfg.max_pack_chars ?? 26_000;
+    // Margine per le intestazioni, la nota di compressione e gli hint statici
+    const codeBudget = Math.floor(maxChars * 0.88);
     const units: DiscoveredWorkUnit[] = [];
 
     // 1. Worker, entrypoints e middleware auth/sicurezza
@@ -393,18 +492,18 @@ export class GitCodebaseAdapter implements SourceAdapter {
     );
 
     if (criticalInfraFiles.length > 0) {
-      // Raggruppa in batch da max 6 file per restare nel budget token
-      for (let i = 0; i < criticalInfraFiles.length; i += 6) {
-        const batch = criticalInfraFiles.slice(i, i + 6);
-        const batchHash = await this.hashFiles(workspaceRoot, batch);
-        units.push({
-          unit_key: `worker:core-${Math.floor(i / 6) + 1}`,
-          unit_type: 'worker',
-          title: `Core Auth, Middleware & Worker #${Math.floor(i / 6) + 1}`,
-          content_hash: batchHash,
-          metadata_json: { files: batch, tables: [] },
-        });
-      }
+      const segments = await this.measureSegments(workspaceRoot, criticalInfraFiles, compressCode);
+      units.push(
+        ...this.buildPackedUnits({
+          keyBase: 'worker:core',
+          titleBase: 'Core Auth, Middleware & Worker',
+          unitType: 'worker',
+          segments,
+          budgetChars: codeBudget,
+          maxFilesPerUnit: 6,
+          extraMetadata: { tables: [] },
+        })
+      );
     }
 
     // 2. Vertical Slices per dominio (raggruppa server/src/modules/<dom> + client/src/services + client/src/pages/<dom>)
@@ -461,27 +560,25 @@ export class GitCodebaseAdapter implements SourceAdapter {
       const domainToken = domain.replace(/-/g, '_');
       const matchedTables = tableNames
         .filter((t) => t.includes(domainToken) || domainToken.includes(t))
-        .slice(0, 6);
+        .slice(0, 5);
+      // Lo schema SQL delle tabelle collegate occupa parte del budget del pack
+      const sqlChars = schema
+        ? matchedTables.reduce((acc, t) => acc + formatTableSchemaSummary(schema, t).length + 2, 0)
+        : 0;
 
-      // Suddivide domini molto grandi in sub-slice da max 8 file ciascuna
-      for (let i = 0; i < files.length; i += 8) {
-        const partFiles = files.slice(i, i + 8);
-        const partIdx = Math.floor(i / 8) + 1;
-        const suffix = files.length > 8 ? `-p${partIdx}` : '';
-        const hash = await this.hashFiles(workspaceRoot, partFiles);
-
-        units.push({
-          unit_key: `slice:${domain}${suffix}`,
-          unit_type: 'slice',
-          title: `Vertical Slice: ${domain}${files.length > 8 ? ` (parte ${partIdx})` : ''}`,
-          content_hash: hash,
-          metadata_json: {
-            domain,
-            files: partFiles,
-            tables: matchedTables,
-          },
-        });
-      }
+      const segments = await this.measureSegments(workspaceRoot, files, compressCode);
+      if (segments.length === 0) continue;
+      units.push(
+        ...this.buildPackedUnits({
+          keyBase: `slice:${domain}`,
+          titleBase: `Vertical Slice: ${domain}`,
+          unitType: 'slice',
+          segments,
+          budgetChars: Math.max(4_000, codeBudget - Math.min(sqlChars, Math.floor(maxChars * 0.3))),
+          maxFilesPerUnit: 8,
+          extraMetadata: { domain, tables: matchedTables },
+        })
+      );
     }
 
     // 3. Unita dedicata allo stato RLS/Schema SQL globale (se ci sono warning sulle migration)
@@ -505,19 +602,6 @@ export class GitCodebaseAdapter implements SourceAdapter {
     return units;
   }
 
-  private async hashFiles(root: string, relPaths: string[]): Promise<string> {
-    const h = crypto.createHash('sha256');
-    for (const rel of relPaths) {
-      try {
-        const stat = await fs.stat(path.join(root, rel));
-        h.update(`${rel}:${stat.size}:${Math.floor(stat.mtimeMs)}`);
-      } catch {
-        h.update(`${rel}:missing`);
-      }
-    }
-    return h.digest('hex').slice(0, 16);
-  }
-
   /**
    * Assembla un Context Pack compatto (budget ~26k char ≈ 7-8K token)
    * per massimizzare il segnale per l'LLM mantenendo veloce il prefill su i7-7700.
@@ -531,8 +615,9 @@ export class GitCodebaseAdapter implements SourceAdapter {
     const schema = await this.getCompiledSqlSchema(mission);
 
     const sections: string[] = [];
-    const loadedFiles: Array<{ relPath: string; content: string }> = [];
+    const loadedFiles: Array<{ relPath: string; content: string; startLine: number }> = [];
     const filesIncluded: string[] = [];
+    const omitted: string[] = [];
     let currentChars = 0;
 
     // A) Fast-track Commit Diff
@@ -543,7 +628,11 @@ export class GitCodebaseAdapter implements SourceAdapter {
         const diff = await this.runGit(['diff', '-U5', `${fromSha}..${toSha}`], {
           cwd: workspaceRoot,
         });
-        const clipped = diff.slice(0, Math.floor(maxChars * 0.7));
+        const diffBudget = Math.floor(maxChars * 0.7);
+        const clipped =
+          diff.length > diffBudget
+            ? `${diff.slice(0, diffBudget)}\n... [diff troncato per budget: ${diff.length - diffBudget} caratteri non mostrati, usa read_lines sui file elencati] ...`
+            : diff;
         sections.push(`## GIT DIFF (${fromSha.slice(0, 8)}..${toSha.slice(0, 8)})\n\`\`\`diff\n${clipped}\n\`\`\``);
         currentChars += clipped.length;
       } catch {
@@ -582,47 +671,87 @@ export class GitCodebaseAdapter implements SourceAdapter {
       }
     }
 
-    // C) File sorgente dello slice/worker (con chunking AST sui mega-file >380 righe)
+    // C) Segmenti di codice dell'unita. Le unita create prima dei segmenti (o i commit diff) hanno solo
+    // l'elenco dei file: per quelle si mostra il primo segmento di ciascun file.
     const files = (unit.metadata_json.files as string[] | undefined) ?? [];
-    for (const relPath of files) {
-      if (currentChars >= maxChars - 1200) break;
-      let fullPath: string;
+    const declared = Array.isArray(unit.metadata_json.segments)
+      ? (unit.metadata_json.segments as UnitSegment[])
+      : null;
+    const contentCache = new Map<string, string | null>();
+    const readContent = async (relPath: string): Promise<string | null> => {
+      if (contentCache.has(relPath)) return contentCache.get(relPath) ?? null;
+      let value: string | null = null;
       try {
-        fullPath = await safeResolveInsideReal(workspaceRoot, relPath);
+        const fullPath = await safeResolveInsideReal(workspaceRoot, relPath);
+        value = await fs.readFile(fullPath, 'utf8');
       } catch {
+        value = null;
+      }
+      contentCache.set(relPath, value);
+      return value;
+    };
+
+    const plan: Array<SourceSegment & { file: string }> = [];
+    if (declared) {
+      for (const seg of declared) plan.push({ file: seg.file, startLine: seg.start, endLine: seg.end });
+    } else {
+      for (const relPath of files) {
+        const content = await readContent(relPath);
+        if (content == null) continue;
+        const first = chunkSourceFile(content, relPath, SEGMENT_MAX_LINES)[0];
+        plan.push({ file: relPath, startLine: first.startLine, endLine: first.endLine });
+      }
+    }
+
+    for (const seg of plan) {
+      const relPath = seg.file;
+      if (currentChars >= maxChars - 1200) {
+        omitted.push(`${relPath}:L${seg.startLine}-L${seg.endLine}`);
         continue;
       }
+      const content = await readContent(relPath);
+      if (content == null) continue;
 
-      let content: string;
-      try {
-        content = await fs.readFile(fullPath, 'utf8');
-      } catch {
-        continue;
-      }
-
-      loadedFiles.push({ relPath, content });
-      filesIncluded.push(relPath);
-
-      const chunks = chunkTypeScriptFile(content, relPath, 320);
-      const remaining = maxChars - currentChars;
-      const firstChunk = chunks[0];
       const allLines = content.split(/\r?\n/);
       const totalLines = allLines.length;
-      const chunkLines = allLines.slice(firstChunk.startLine - 1, firstChunk.endLine);
-      const chunkText = compressCode
-        ? compressLinesForAudit(chunkLines, firstChunk.startLine, defaultCompressOptions(relPath)).text
-        : formatRawNumberedLines(chunkLines, firstChunk.startLine);
+      const startLine = Math.min(Math.max(1, seg.startLine), totalLines);
+      const endLine = Math.min(Math.max(startLine, seg.endLine), totalLines);
+      const segLines = allLines.slice(startLine - 1, endLine);
+      loadedFiles.push({ relPath, content: segLines.join('\n'), startLine });
+      if (!filesIncluded.includes(relPath)) filesIncluded.push(relPath);
 
-      let block = `## FILE: ${relPath} (totale ${totalLines} righe, mostrato L${firstChunk.startLine}-L${firstChunk.endLine}${
-        chunks.length > 1 ? ` — usa tool read_lines per leggere il resto` : ''
+      const chunkText = compressCode
+        ? compressLinesForAudit(segLines, startLine, defaultCompressOptions(relPath)).text
+        : formatRawNumberedLines(segLines, startLine);
+
+      const notes: string[] = [];
+      if (startLine > 1) {
+        const outer = findEnclosingBlock(content, relPath, startLine);
+        if (outer && outer.startLine < startLine) {
+          notes.push(`il segmento inizia dentro \`${outer.label}\` (L${outer.startLine}-L${outer.endLine})`);
+        }
+      }
+      if (startLine > 1 || endLine < totalLines) {
+        notes.push('le altre parti del file sono analizzate in unita separate: usa read_lines solo se servono');
+      }
+
+      let block = `## FILE: ${relPath} (totale ${totalLines} righe, mostrato L${startLine}-L${endLine}${
+        notes.length > 0 ? ` — ${notes.join('; ')}` : ''
       })\n\`\`\`\n${chunkText}\n\`\`\``;
 
+      const remaining = maxChars - currentChars;
       if (block.length > remaining) {
         block = `${block.slice(0, Math.max(800, remaining - 80))}\n... [troncato per budget token, usa read_lines] ...\n\`\`\``;
       }
 
       sections.push(block);
       currentChars += block.length;
+    }
+
+    if (omitted.length > 0) {
+      sections.push(
+        `## SEGMENTI NON INCLUSI PER BUDGET (leggili con read_lines se servono)\n${omitted.map((o) => `- ${o}`).join('\n')}`
+      );
     }
 
     const staticHints = runDeterministicStaticChecks(loadedFiles);
@@ -639,7 +768,7 @@ export class GitCodebaseAdapter implements SourceAdapter {
     const finalContent = sections.join('\n\n');
     return {
       title: unit.title,
-      summary: `${filesIncluded.length} file inclusi, ${tables.length} tabelle SQL collegate, ${staticHints.length} hint statici`,
+      summary: `${filesIncluded.length} file inclusi${omitted.length > 0 ? ` (${omitted.length} segmenti oltre budget, elencati)` : ''}, ${tables.length} tabelle SQL collegate, ${staticHints.length} hint statici`,
       content: finalContent,
       staticHints,
       estimatedTokens: Math.ceil(finalContent.length / 3.6),

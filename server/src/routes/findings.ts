@@ -1,6 +1,46 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
+import { gitCodebaseAdapter } from '../adapters/gitCodebaseAdapter.js';
+import { buildFrontierContext, type FrontierContext } from '../orchestrator/codeContext.js';
+import type { Mission } from '../types.js';
+
+/** Finding (i piu gravi) arricchiti con funzione intera e chiamanti: ogni arricchimento e una ricerca rg. */
+export const MAX_EXPORT_CONTEXT_FINDINGS = 80;
+
+/**
+ * Pacchetto auto-contenuto per l'AI di frontiera: funzione intera che contiene il finding e file che la
+ * chiamano (blast radius), cosi chi scrive la fix sa se puo cambiare firma o deve restare compatibile.
+ */
+async function attachFrontierContext(
+  rows: Array<Record<string, any>>
+): Promise<Map<string, FrontierContext>> {
+  const out = new Map<string, FrontierContext>();
+  const db = getPool();
+  const missionIds = Array.from(new Set(rows.map((r) => r.mission_id).filter(Boolean)));
+  if (missionIds.length === 0) return out;
+  const missionsRes = await db.query<Mission>('SELECT * FROM missions WHERE id = ANY($1::uuid[])', [missionIds]);
+  const rootByMission = new Map(
+    missionsRes.rows
+      .filter((m) => m.adapter_type === gitCodebaseAdapter.type)
+      .map((m) => [m.id, gitCodebaseAdapter.getWorkspaceRoot(m)])
+  );
+  let enriched = 0;
+  for (const r of rows) {
+    if (enriched >= MAX_EXPORT_CONTEXT_FINDINGS) break;
+    const ev = r.evidence_json ?? {};
+    const root = rootByMission.get(r.mission_id);
+    if (!root || ev.kind !== 'code' || !ev.file_path || !ev.line_start) continue;
+    enriched++;
+    try {
+      const ctx = await buildFrontierContext(root, String(ev.file_path), Number(ev.line_start), Number(ev.line_end ?? ev.line_start));
+      if (ctx) out.set(r.id, ctx);
+    } catch {
+      // l'export non deve fallire per un file illeggibile
+    }
+  }
+  return out;
+}
 
 export const findingsRouter = Router();
 
@@ -77,6 +117,8 @@ findingsRouter.get('/export', async (req, res) => {
 
   const rows = rowsRes.rows;
   const dateStamp = new Date().toISOString().slice(0, 10);
+  const withContext = format !== 'csv' && req.query.context !== '0';
+  const contextById = withContext ? await attachFrontierContext(rows) : new Map<string, FrontierContext>();
 
   if (format === 'json') {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -90,7 +132,24 @@ findingsRouter.get('/export', async (req, res) => {
           exported_at: new Date().toISOString(),
           verifier_status: verifierStatus,
           total: rows.length,
-          findings: rows,
+          findings: rows.map((r) => {
+            const ctx = contextById.get(r.id);
+            return ctx
+              ? {
+                  ...r,
+                  code_context: {
+                    function: ctx.label,
+                    function_lines: [ctx.blockStartLine, ctx.blockEndLine],
+                    shown_lines: [ctx.startLine, ctx.endLine],
+                    clipped: ctx.clipped,
+                    code: ctx.code,
+                    callers_search_term: ctx.searchTerm,
+                    callers: ctx.callers,
+                    callers_truncated: ctx.callersTruncated,
+                  },
+                }
+              : r;
+          }),
         },
         null,
         2
@@ -141,6 +200,9 @@ findingsRouter.get('/export', async (req, res) => {
     `- **Data export:** ${new Date().toISOString()}`,
     `- **Filtro verificatore:** \`${verifierStatus}\``,
     `- **Totale finding:** ${rows.length}`,
+    contextById.size > 0
+      ? `- **Contesto codice:** funzione intera e chiamanti allegati per ${contextById.size} finding (i piu gravi, max ${MAX_EXPORT_CONTEXT_FINDINGS})`
+      : `- **Contesto codice:** non disponibile (workspace non accessibile o nessun finding su codice)`,
     ``,
     `---`,
     ``,
@@ -164,6 +226,28 @@ findingsRouter.get('/export', async (req, res) => {
         '```',
         String(f.evidence_json.snippet),
         '```',
+        ``
+      );
+    }
+    const ctx = contextById.get(f.id);
+    if (ctx) {
+      const fence = ctx.code.includes('```') ? '~~~~' : '```';
+      mdLines.push(
+        `### Codice completo: \`${ctx.label}\` (\`${f.evidence_json?.file_path ?? ''}\` L${ctx.blockStartLine}-L${ctx.blockEndLine})`,
+        ctx.clipped
+          ? `_Funzione lunga: mostrate le righe L${ctx.startLine}-L${ctx.endLine} attorno al finding._`
+          : '',
+        fence,
+        ctx.code,
+        fence,
+        ``,
+        `### Chiamanti (blast radius)`,
+        ctx.searchTerm
+          ? ctx.callers.length > 0
+            ? `Riferimenti a \`${ctx.searchTerm}\` nel repository${ctx.callersTruncated ? ' (primi risultati)' : ''}: se cambi firma o tipo di ritorno, aggiorna anche questi punti o mantieni la retrocompatibilita.`
+            : `Nessun altro riferimento a \`${ctx.searchTerm}\` trovato nel repository.`
+          : `Funzione anonima: chiamanti non ricercabili automaticamente.`,
+        ...ctx.callers.map((c) => `- \`${c.file}:${c.line}\` — \`${c.text.replace(/`/g, "'")}\``),
         ``
       );
     }

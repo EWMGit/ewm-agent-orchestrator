@@ -340,6 +340,8 @@ export async function runOrchestratorPlanner(params: {
     last_analyzed_at: Date | string | null;
     files_count: number;
     tables: string[];
+    /** Specialisti che non hanno ancora analizzato il contenuto attuale dell'unita (null = nessun vincolo). */
+    due_agents?: string[] | null;
   }>;
   recentTasks: Array<{
     agent_slug: string;
@@ -388,7 +390,7 @@ export async function runOrchestratorPlanner(params: {
   const unitsBlock = candidateUnits
     .map(
       (u) =>
-        `- unit_key="${sanitizeUntrustedText(u.unit_key, 120)}" [${u.unit_type}] "${sanitizeUntrustedText(u.title, 120)}" | file:${u.files_count} | tabelle:[${u.tables.slice(0, 4).map((t) => sanitizeUntrustedText(t, 40)).join(',')}] | stadio:${u.last_agent_order} | analizzato:${toIsoDay(u.last_analyzed_at) ?? 'MAI'}`
+        `- unit_key="${sanitizeUntrustedText(u.unit_key, 120)}" [${u.unit_type}] "${sanitizeUntrustedText(u.title, 120)}" | file:${u.files_count} | tabelle:[${u.tables.slice(0, 4).map((t) => sanitizeUntrustedText(t, 40)).join(',')}] | analizzato:${toIsoDay(u.last_analyzed_at) ?? 'MAI'}${u.due_agents ? ` | agenti_da_eseguire:[${u.due_agents.join(',')}]` : ''}`
     )
     .join('\n');
 
@@ -449,6 +451,7 @@ Decidi il prossimo batch di **3-5 task** concreti, variati e ad alto valore.
 REGOLE TASSATIVE:
 - Usa SOLO \`agent_slug\` presenti esattamente nella lista SUBAGENTI DISPONIBILI.
 - Usa SOLO \`unit_key\` presenti esattamente nella lista WORK UNITS CANDIDATE.
+- Se un'unita ha il campo agenti_da_eseguire, scegli SOLO uno di quegli agenti: gli altri hanno gia analizzato quel codice, che non e cambiato.
 - Mantieni ogni \`brief\` conciso e operativo (max 350-450 caratteri) per non troncare il JSON.
 Restituisci ESCLUSIVAMENTE un JSON valido con questo schema:
 {

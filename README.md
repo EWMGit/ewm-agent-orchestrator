@@ -10,7 +10,11 @@ Piattaforma autonoma multi-agente H24/7 (sola lettura) per analizzare codebase e
 - **Ciclo 1 → 2 → 3 → 4 → 5:** `Sicurezza` → `Flussi` → `Costi` → `Bug` → `Verificatore` (gate anti-falsi positivi con memoria dei falsi positivi archiviati; verifica solo dalla gravità impostata in `verify_min_severity`, default medium).
 - **Ottimizzazioni CPU-only (`i7-7700`):**
   - *SQL Schema & RLS Compactor* deterministico (compila tutte le migration SQL in ordine cronologico).
-  - *Vertical Slice* per dominio + *AST Chunker* per mega-file TypeScript/React.
+  - *Vertical Slice* per dominio + *AST Chunker* per mega-file TypeScript/React: ogni file lungo e diviso ai confini di funzioni/metodi/JSX e ogni segmento finisce in un'unita dimensionata sul budget del Context Pack (nessun file saltato in silenzio).
+  - *Esclusioni di default* (`docs/`, `_demo*`, `ios/`, `android/`, mock/fixture, JSON di dati; restano `package.json`, `tsconfig*.json`, `vercel.json`…). Si aggiungono i glob di `exclude_globs` della missione; `use_default_excludes: false` le disattiva.
+  - *Copertura per agente*: ogni specialista analizza una sola volta il contenuto attuale di un'unita; il codice invariato viene rianalizzato solo dopo `rescan_unchanged_days` giorni (default 30, 0 = mai). Senza lavoro in sospeso l'orchestrator resta fermo e non chiama il Planner.
+  - *Falsi positivi con memoria del codice*: un finding archiviato come falso positivo/ignorato torna in verifica se viene ri-segnalato e la funzione che lo contiene e cambiata.
+  - *Export per l'AI di frontiera*: l'export Markdown/JSON dei verificati allega la funzione intera e i chiamanti (blast radius) dei finding piu gravi.
   - Profilo dinamico Giorno/Notte (2 thread di giorno / 4 di notte, cooldown, soglia loadavg e pausa immediata via `AbortController`).
 
 ## Deploy su Coolify (Hetzner)
