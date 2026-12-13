@@ -19,7 +19,13 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === 'true'),
-  ADMIN_EMAIL: z.string().email().default('admin@ecowastemanagement.it'),
+  // Sessioni normali: scadono dopo N minuti di inattivita o comunque dopo N ore
+  SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(7 * 24 * 60).default(240),
+  SESSION_MAX_HOURS: z.coerce.number().int().min(1).max(30 * 24).default(12),
+  // Dispositivi fidati (solo con 2FA attivo): restano collegati se usati almeno ogni N giorni, fino a un massimo
+  TRUSTED_DEVICE_IDLE_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  TRUSTED_DEVICE_MAX_DAYS: z.coerce.number().int().min(1).max(730).default(180),
+  ADMIN_EMAIL:z.string().email().default('admin@ecowastemanagement.it'),
   ADMIN_PASSWORD: z.string().min(8).default('ChangeMeStrongPassword!'),
   WORKSPACES_DIR: z.string().default('/data/workspaces'),
   GIT_READONLY_TOKEN: z.string().optional().default(''),

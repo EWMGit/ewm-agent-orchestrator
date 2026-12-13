@@ -6,6 +6,31 @@ export interface User {
   id: string;
   email: string;
   role: string;
+  two_factor_enabled?: boolean;
+}
+
+export interface AuthSession {
+  id: string;
+  trusted: boolean;
+  mfa_verified: boolean;
+  device_name: string;
+  ip: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  current: boolean;
+}
+
+export interface SecurityOverview {
+  two_factor_enabled: boolean;
+  recovery_codes_remaining: number;
+  policy: {
+    idle_minutes: number;
+    max_hours: number;
+    trusted_idle_days: number;
+    trusted_max_days: number;
+  };
+  sessions: AuthSession[];
 }
 
 export interface ResourceSnapshot {
