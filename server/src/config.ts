@@ -38,6 +38,7 @@ const envSchema = z.object({
     .optional()
     .transform((v) => v !== 'false'),
   GIT_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(30).max(86400).default(300),
+  EXTERNAL_API_KEY: z.string().optional().default(''),
 });
 
 export type AppConfig = z.infer<typeof envSchema>;

@@ -12,6 +12,7 @@ import { orchestratorEngine } from './orchestrator/engine.js';
 import { agentsRouter } from './routes/agents.js';
 import { authRouter } from './routes/auth.js';
 import { controlRouter } from './routes/control.js';
+import { externalRouter } from './routes/external.js';
 import { findingsRouter } from './routes/findings.js';
 import { missionsRouter } from './routes/missions.js';
 import { orchestratorRouter } from './routes/orchestrator.js';
@@ -55,6 +56,9 @@ async function bootstrap(): Promise<void> {
 
   // Auth routes
   app.use('/api/auth', authRouter);
+
+  // External API for ChatGPT Custom GPT Actions (Bearer EXTERNAL_API_KEY)
+  app.use('/api/external', externalRouter);
 
   // Protected API routes
   app.use('/api/control', requireAuth, controlRouter);
