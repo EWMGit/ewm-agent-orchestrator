@@ -17,7 +17,7 @@ Piattaforma autonoma multi-agente H24/7 (sola lettura) per analizzare codebase e
 1. Crea un repository privato (es. `EWMGit/ewm-agent-orchestrator`) e fai push di questa cartella.
 2. Su Coolify → **New Resource → Docker Compose** puntato al repo.
 3. Imposta le variabili d'ambiente da `.env.example`:
-   - `SESSION_SECRET` (`openssl rand -hex 32`)
+   - `SESSION_SECRET` (`openssl rand -hex 32`). Cifra anche il segreto del 2FA: se lo cambi, il 2FA va riconfigurato (accedi con un codice di recupero).
    - `POSTGRES_PASSWORD`
    - `ADMIN_EMAIL` e `ADMIN_PASSWORD`
    - `GIT_READONLY_TOKEN` (GitHub Fine-Grained PAT con **solo** `Contents: Read-only` su `EWMGit/piattaforma-EWM`)
@@ -33,3 +33,13 @@ Piattaforma autonoma multi-agente H24/7 (sola lettura) per analizzare codebase e
    docker inspect "$OLLAMA_C" --format 'Memory: {{.HostConfig.Memory}}, Swap: {{.HostConfig.MemorySwap}}, NanoCpus: {{.HostConfig.NanoCpus}}, CpuShares: {{.HostConfig.CpuShares}}'
    ```
 7. Apri la Dashboard (`https://agents.ecowastemanagement.it`), fai login, verifica dalla Control Room che Ollama risulti **Online**, premi **Run 1 Step** per misurare i `tok/s` reali e poi **Riprendi H24**.
+
+## Sicurezza dell'accesso
+- **Verifica in due passaggi (TOTP)**: si attiva da *Sicurezza* con password → QR (o link per Password di iOS) → codice. Vengono mostrati 10 codici di recupero monouso.
+- **Sessioni a scadenza**: lato server, si chiudono dopo `SESSION_IDLE_MINUTES` di inattività (240) e comunque dopo `SESSION_MAX_HOURS` (12).
+- **Dispositivi fidati**: con il 2FA attivo, al login spunta *Ricorda questo dispositivo*. Restano collegati se usati almeno ogni `TRUSTED_DEVICE_IDLE_DAYS` (30), fino a `TRUSTED_DEVICE_MAX_DAYS` (180). Si revocano da *Sicurezza*.
+- **Accesso di emergenza** (telefono e codici persi), dal terminale Coolify del container `orchestrator`:
+  ```bash
+  node server/dist/scripts/reset-2fa.js admin@ecowastemanagement.it
+  ```
+  Disattiva il 2FA e chiude tutte le sessioni di quell'utente; poi riattivalo subito.

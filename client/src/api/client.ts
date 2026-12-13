@@ -10,12 +10,26 @@ import type {
   OrchestratorPlan,
   OrchestratorStatus,
   OrchestratorTask,
+  SecurityOverview,
   SystemSettings,
   ToolInfo,
   TriageStatus,
   User,
   WorkUnit,
 } from '../types';
+
+export const AUTH_EXPIRED_EVENT = 'ewm:auth-expired';
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    /** Il server chiede di ricominciare il flusso (es. verifica 2FA scaduta). */
+    readonly restart = false
+  ) {
+    super(message);
+  }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -28,7 +42,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-    throw new Error(body.error || `Errore HTTP ${res.status}`);
+    // Sessione scaduta o revocata: l'app torna alla schermata di accesso
+    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+    }
+    throw new ApiError(body.error || `Errore HTTP ${res.status}`, res.status, Boolean(body.restart));
   }
   return (await res.json()) as T;
 }
@@ -37,11 +55,50 @@ export const api = {
   // Auth
   me: () => request<{ user: User }>('/api/auth/me'),
   login: (email: string, password: string) =>
-    request<{ user: User }>('/api/auth/login', {
+    request<{ user?: User; mfa_required?: boolean }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
+  loginSecondFactor: (code: string, remember_device: boolean, device_name?: string) =>
+    request<{ user: User }>('/api/auth/login/2fa', {
+      method: 'POST',
+      body: JSON.stringify({ code, remember_device, device_name }),
+    }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  // Sicurezza: 2FA, sessioni e dispositivi fidati
+  getSecurity: () => request<SecurityOverview>('/api/auth/security'),
+  setupTwoFactor: (password: string) =>
+    request<{ secret: string; otpauth_uri: string }>('/api/auth/2fa/setup', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  enableTwoFactor: (code: string) =>
+    request<{ recovery_codes: string[] }>('/api/auth/2fa/enable', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  disableTwoFactor: (password: string, code: string) =>
+    request<{ ok: boolean }>('/api/auth/2fa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    }),
+  regenerateRecoveryCodes: (code: string) =>
+    request<{ recovery_codes: string[] }>('/api/auth/2fa/recovery-codes', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  trustCurrentDevice: (code: string, device_name?: string) =>
+    request<{ ok: boolean; expires_in_days: number }>('/api/auth/sessions/current/trust', {
+      method: 'POST',
+      body: JSON.stringify({ code, device_name }),
+    }),
+  untrustSession: (id: string) =>
+    request<{ ok: boolean }>(`/api/auth/sessions/${id}/untrust`, { method: 'POST' }),
+  revokeSession: (id: string) =>
+    request<{ ok: boolean; current: boolean }>(`/api/auth/sessions/${id}`, { method: 'DELETE' }),
+  revokeOtherSessions: () =>
+    request<{ ok: boolean; revoked: number }>('/api/auth/sessions/revoke-others', { method: 'POST' }),
 
   // Control
   getStatus: () =>

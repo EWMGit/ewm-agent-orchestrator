@@ -5,31 +5,35 @@ import {
   Cpu,
   Download,
   FolderGit2,
+  KeyRound,
   LogOut,
   Pause,
   Play,
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
-import { api } from './api/client';
+import { api, AUTH_EXPIRED_EVENT } from './api/client';
 import { AgentsPage } from './pages/AgentsPage';
 import { ControlRoomPage } from './pages/ControlRoomPage';
 import { FindingsPage } from './pages/FindingsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MissionsPage } from './pages/MissionsPage';
 import { OrchestratorPage } from './pages/OrchestratorPage';
+import { SecurityPage } from './pages/SecurityPage';
 import type { LogEntry, OllamaHealth, OrchestratorStatus, User } from './types';
-import { Brand, Button, Capsule, stateMeta } from './ui';
+import { Banner, Brand, Button, Capsule, stateMeta } from './ui';
 import { useInstallPrompt } from './useInstallPrompt';
 
-type Tab = 'control' | 'orchestrator' | 'findings' | 'agents' | 'missions';
+type Tab = 'control' | 'orchestrator' | 'findings' | 'agents' | 'missions' | 'security';
 
-const navItems: Array<{ id: Tab; label: string; short: string; icon: typeof Activity }> = [
+const navItems: Array<{ id: Tab; label: string; short: string; icon: typeof Activity; desktopOnly?: boolean }> = [
   { id: 'control', label: 'Control Room', short: 'Controllo', icon: Activity },
   { id: 'orchestrator', label: 'AI Orchestrator', short: 'Orchestrator', icon: Sparkles },
   { id: 'findings', label: 'Triage finding', short: 'Finding', icon: ShieldAlert },
   { id: 'agents', label: 'Subagenti', short: 'Agenti', icon: Bot },
   { id: 'missions', label: 'Missioni e limiti', short: 'Missioni', icon: FolderGit2 },
+  // Su mobile la barra in basso ha 5 posti: Sicurezza si apre dall'icona chiave in alto
+  { id: 'security', label: 'Sicurezza', short: 'Sicurezza', icon: KeyRound, desktopOnly: true },
 ];
 
 export function App() {
@@ -48,6 +52,16 @@ export function App() {
       .then((res) => setUser(res.user))
       .catch(() => setUser(null))
       .finally(() => setAuthChecked(true));
+  }, []);
+
+  // Sessione scaduta o revocata da un altro dispositivo: torna al login
+  useEffect(() => {
+    const onExpired = () => {
+      setUser(null);
+      setTab('control');
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
   }, []);
 
   async function refreshStatus() {
@@ -101,8 +115,9 @@ export function App() {
   }
 
   async function handleLogout() {
-    await api.logout();
+    await api.logout().catch(() => undefined);
     setUser(null);
+    setTab('control');
   }
 
   if (!authChecked) {
@@ -209,6 +224,16 @@ export function App() {
                 {status.paused ? <Play className="size-[18px]" /> : <Pause className="size-[18px]" />}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setTab('security')}
+              aria-label="Sicurezza"
+              title="Sicurezza"
+              className="toolbar-icon mobile-loop"
+              style={tab === 'security' ? { color: 'var(--brand)' } : undefined}
+            >
+              <KeyRound className="size-[18px]" aria-hidden />
+            </button>
             <div className="account-pill">
               <span className="account-avatar" aria-hidden>{user.email.slice(0, 1).toUpperCase()}</span>
               <span className="account-email truncate" title={user.email}>{user.email}</span>
@@ -221,6 +246,16 @@ export function App() {
       </header>
 
       <main id="main-content" tabIndex={-1} className="workspace-content">
+        {user.two_factor_enabled === false && tab !== 'security' && (
+          <div className="mb-4">
+            <Banner kind="error">
+              La verifica in due passaggi non è attiva.{' '}
+              <button type="button" className="cursor-pointer font-semibold text-brand underline" onClick={() => setTab('security')}>
+                Attivala ora
+              </button>
+            </Banner>
+          </div>
+        )}
         {tab === 'control' && (
           <ControlRoomPage
             status={status}
@@ -235,10 +270,21 @@ export function App() {
         {tab === 'findings' && <FindingsPage />}
         {tab === 'agents' && <AgentsPage />}
         {tab === 'missions' && <MissionsPage />}
+        {tab === 'security' && (
+          <SecurityPage
+            onSignedOut={() => {
+              setUser(null);
+              setTab('control');
+            }}
+            onTwoFactorChange={(enabled) =>
+              setUser((u) => (u && u.two_factor_enabled !== enabled ? { ...u, two_factor_enabled: enabled } : u))
+            }
+          />
+        )}
       </main>
 
       <nav aria-label="Sezioni" className="mobile-nav">
-        {navItems.map(({ id, label, short, icon: Icon }) => (
+        {navItems.filter((n) => !n.desktopOnly).map(({ id, label, short, icon: Icon }) => (
           <button
             key={id}
             type="button"
