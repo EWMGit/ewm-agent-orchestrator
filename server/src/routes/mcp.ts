@@ -58,7 +58,17 @@ function isAllowedRedirectUri(uri: string): boolean {
   try {
     const u = new URL(uri);
     const h = u.hostname.toLowerCase();
-    if (u.protocol === 'https:' && (h === 'chatgpt.com' || h.endsWith('.chatgpt.com') || h === 'chat.openai.com' || h === 'claude.ai' || h.endsWith('.claude.ai'))) {
+    if (
+      u.protocol === 'https:' &&
+      (h === 'chatgpt.com' ||
+        h.endsWith('.chatgpt.com') ||
+        h === 'chat.openai.com' ||
+        h === 'claude.ai' ||
+        h.endsWith('.claude.ai') ||
+        h === 'gemini.google.com' ||
+        h.endsWith('.google.com') ||
+        h.endsWith('.googleusercontent.com'))
+    ) {
       return true;
     }
     if (u.protocol === 'http:' && (h === 'localhost' || h === '127.0.0.1')) {
