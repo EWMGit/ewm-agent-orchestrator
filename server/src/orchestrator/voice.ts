@@ -21,3 +21,24 @@ export async function transcript(data: string, send = fetch) {
     return text;
   } finally { busy = false; }
 }
+
+let ready: 'starting'|'passed'|'review'|'unavailable' = 'starting';
+export function voiceCheck(){return ready;}
+export function monitorVoice() {
+  let failures = 0;
+  async function check() {
+    try {
+      const response = await fetch('http://voice:8080/ready',{
+        redirect:'error', signal:AbortSignal.timeout(3000)
+      });
+      if(!response.ok)throw Error();
+      const {check}=z.object({check:z.enum(['passed','review','unavailable'])}).parse(await response.json());
+      ready=check;
+      failures=0;
+    } catch {
+      if (++failures>=5) ready='unavailable';
+    }
+  }
+  void check();
+  setInterval(check,20000).unref();
+}

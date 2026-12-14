@@ -1,5 +1,5 @@
 import {debriefInput,debrief} from '../orchestrator/debrief.js';
-import { voiceInput, transcript } from '../orchestrator/voice.js';
+import { voiceInput, transcript, voiceCheck } from '../orchestrator/voice.js';
 import { briefing } from '../orchestrator/briefing.js';
 import { draftInput, invalidDraft } from '../orchestrator/crmDraft.js';
 import { resultInputs, recordOutcome, results } from '../orchestrator/results.js';
@@ -127,7 +127,7 @@ office.get('/', async (_req, res) => {
     db.query('SELECT name,checked,next_run,result FROM sales_checks ORDER BY minutes'),
   ]);
   res.json({
-    voice: getConfig().COMMERCIAL_VOICE && _req.user?.uid !== 'hub-proxy',
+    voice: getConfig().COMMERCIAL_VOICE && voiceCheck()==='passed' && _req.user?.uid !== 'hub-proxy',
     briefing: await briefing(db),
     crmDrafts: (
       await db.query(
