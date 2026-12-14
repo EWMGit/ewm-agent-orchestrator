@@ -67,12 +67,24 @@ export function promptFor(item: Case, crm: string) {
   ];
 }
 
+type InferMetrics = {
+  model: string;
+  promptTokens: number;
+  outputTokens: number;
+  prefillMs: number;
+  evalMs: number;
+  tokensPerSec: number;
+};
+
+let lastInferMetrics: InferMetrics | null = null;
+
 const services = {
   search: searchGleif,
   contacts: readContacts,
   async infer(messages: ReturnType<typeof promptFor>) {
-    const { message } = await ollamaClient.chat({
-      model: getConfig().DEFAULT_MODEL,
+    const model = getConfig().DEFAULT_MODEL;
+    const res = await ollamaClient.chat({
+      model,
       messages,
       numCtx: 4096,
       numThread: 4,
@@ -82,7 +94,15 @@ const services = {
       timeoutMs: 120000,
       transientRetries: 0,
     });
-    return message.content.trim();
+    lastInferMetrics = {
+      model,
+      promptTokens: res.metrics.promptTokens,
+      outputTokens: res.metrics.outputTokens,
+      prefillMs: res.metrics.prefillMs,
+      evalMs: res.metrics.evalMs,
+      tokensPerSec: res.metrics.tokensPerSec,
+    };
+    return res.message.content.trim();
   },
 };
 
@@ -119,6 +139,8 @@ export async function commercialStep(report: (role: string) => void, tools = ser
           item.evidence,
         ]);
       } else {
+        const stepStartedAt = new Date();
+        lastInferMetrics = null;
         report(roles[item.step][0]);
         let problem = 'Registro GLEIF non raggiungibile';
         try {
@@ -158,6 +180,25 @@ export async function commercialStep(report: (role: string) => void, tools = ser
             due=clock_timestamp()+CASE WHEN step=4 THEN interval '7 days' ELSE interval '0' END WHERE id=$1`,
             [item.id, JSON.stringify(item.notes), JSON.stringify(item.sources)],
           );
+          const m = lastInferMetrics as InferMetrics | null;
+          await client
+            .query(
+              `INSERT INTO commercial_runs (agent_name, cycle_order, target_label, status, model_used, prompt_tokens, output_tokens, prefill_ms, eval_ms, tokens_per_sec, started_at, finished_at)
+               VALUES ($1,$2,$3,'completed',$4,$5,$6,$7,$8,$9,$10,NOW())`,
+              [
+                `${item.step + 1}. ${roles[item.step][0]}`,
+                item.step + 1,
+                item.company,
+                m?.model ?? getConfig().DEFAULT_MODEL,
+                m?.promptTokens ?? 0,
+                m?.outputTokens ?? 0,
+                m?.prefillMs ?? 0,
+                m?.evalMs ?? 0,
+                m?.tokensPerSec ?? 0,
+                stepStartedAt,
+              ]
+            )
+            .catch(() => {});
         } catch {
           if (await paused()) return false;
           await client.query(
@@ -165,6 +206,26 @@ export async function commercialStep(report: (role: string) => void, tools = ser
             due=now()+interval '5 minutes' WHERE id=$1`,
             [item.id, problem],
           );
+          const m = lastInferMetrics as InferMetrics | null;
+          await client
+            .query(
+              `INSERT INTO commercial_runs (agent_name, cycle_order, target_label, status, model_used, prompt_tokens, output_tokens, prefill_ms, eval_ms, tokens_per_sec, error_message, started_at, finished_at)
+               VALUES ($1,$2,$3,'failed',$4,$5,$6,$7,$8,$9,$10,$11,NOW())`,
+              [
+                `${item.step + 1}. ${roles[item.step][0]}`,
+                item.step + 1,
+                item.company,
+                m?.model ?? getConfig().DEFAULT_MODEL,
+                m?.promptTokens ?? 0,
+                m?.outputTokens ?? 0,
+                m?.prefillMs ?? 0,
+                m?.evalMs ?? 0,
+                m?.tokensPerSec ?? 0,
+                problem,
+                stepStartedAt,
+              ]
+            )
+            .catch(() => {});
         }
       }
       await client.query('COMMIT');
