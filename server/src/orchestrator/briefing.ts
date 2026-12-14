@@ -13,6 +13,11 @@ export async function briefing(db: Pool, at = new Date()) {
       FROM sales_notices WHERE deadline BETWEEN $1::date AND $1::date + 2
     )
     SELECT
+      (SELECT json_agg(r) FROM (SELECT sample,count(*)::int AS total,
+        count(*) FILTER (WHERE step=5)::int AS done,
+        count(*) FILTER (WHERE attempts>=3)::int AS failed,
+        count(*) FILTER (WHERE step=5 AND assessment->'issues'='[]'::jsonb)::int AS clean
+        FROM sales_replay GROUP BY sample ORDER BY sample DESC) r) AS replay,
       (SELECT count(*)::int FROM sales_actions a JOIN commercial_cases c ON c.id=a.case_id
         LEFT JOIN sales_notices n ON n.code=c.notice
         WHERE a.status='pending' AND c.step=5 AND c.decision='review'

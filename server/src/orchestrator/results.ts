@@ -133,7 +133,15 @@ export async function results(db: PoolClient, days: number) {
     );
   if (!suggestions.length)
     suggestions.push('Confrontare le trattative vinte e perse prima di proporre un nuovo criterio.');
+  const comparison = (await db.query(`SELECT sample, count(*)::int AS total,
+    count(*) FILTER(WHERE step=5)::int AS completed,
+    count(*) FILTER(WHERE attempts>=3)::int AS failed,
+    count(*) FILTER(WHERE step=5 AND assessment->'issues'='[]'::jsonb)::int AS clean,
+    count(*) FILTER(WHERE step=5 AND assessment->'issues'<>'[]'::jsonb)::int AS flagged,
+    round(avg(duration_ms) FILTER(WHERE step=5)/1000,1)::float AS mean_seconds
+    FROM sales_replay GROUP BY sample ORDER BY sample DESC`)).rows;
   return {
+    historicalReplay: comparison,
     days,
     at: new Date(),
     current: current ?? null,

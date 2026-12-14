@@ -1,3 +1,4 @@
+import { replayStep } from './replay.js';
 import { outreachDraft } from './outreach.js';
 import { recall, teamStep } from './team.js';
 import { srrStep } from './srr.js';
@@ -245,6 +246,16 @@ export async function commercialStep(report: (role: string) => void, tools = ser
           (await officeCheck(client, report)) ||
           (await scanAwards(client, report)))
       ) {
+        await client.query('COMMIT');
+        committed = true;
+        return true;
+      }
+      if (tools === services && await replayStep(client, async (sample, crm) => {
+        const text = await services.infer(promptFor(sample, crm), sample.step);
+        if (!validDraft(text)) throw Error('Bozza non valida');
+        return {text, model:lastInferMetrics?.model ?? getConfig().DEFAULT_MODEL};
+      },report)) {
+        if (await paused()) return false;
         await client.query('COMMIT');
         committed = true;
         return true;

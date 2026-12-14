@@ -22,6 +22,7 @@ const sections = [
 ];
 const stamp = (v: string) => new Date(v).toLocaleString('it-IT');
 type Briefing = {
+  replay?: {sample:string; total:number; done:number; failed:number; clean:number}[] | null;
   checked: string; today: string; pending: number; drafts: number; due: number;
   urgent: number; blocked: number; missing: number; reviewed: number;
   notices: {code: string; buyer: string; title: string; day: string}[];
@@ -43,6 +44,12 @@ function DailyBrief({b, open}: {b: Briefing; open: (tab: number) => void}) {
           </button>
         ))}
       </div>
+      {b.replay?.map(r => <div key={r.sample} className="text-sm">
+        <strong>{r.sample==='review'?'Riesame del 14 dicembre':'Campione di controllo'}</strong>
+        {' · '}{r.done}/{r.total} completate · {r.clean} senza rilievi · {r.failed} errori
+        <progress value={r.done} max={r.total} className="block w-full"/>
+      </div>)}
+      {!!b.replay?.length && <small>Confronto storico sulle fonti originali. Nessun contatto o aggiornamento CRM.</small>}
       {b.notices.map(n => (
         <a key={n.code} href={'https://ted.europa.eu/it/notice/'+encodeURIComponent(n.code)+'/html'}
            target="_blank" rel="noreferrer" className="block text-sm hover:underline">
@@ -153,14 +160,14 @@ export function Office() {
     refresh().catch(() => error('Ufficio non raggiungibile. Verifica il nodo selezionato.'));
   }, []);
   useEffect(() => {
-    if (!data?.srr?.active && tab !== 10) return;
+    if (!data?.srr?.active && tab !== 10 && tab !== 0) return;
     const timer = setInterval(() => {
       if (!document.hidden)
         void api
           .office<OfficeData>()
-          .then((x) => set((old) => (old ? { ...old, team: x.team, srr: x.srr } : old)))
+          .then((x) => set((old) => (old ? { ...old, team: x.team, srr: x.srr, briefing: x.briefing, actions: x.actions, crmDrafts: x.crmDrafts } : old)))
           .catch(() => {});
-    }, 20000);
+    }, tab === 0 && !data?.srr?.active ? 60000 : 20000);
     return () => clearInterval(timer);
   }, [data?.srr?.active, tab]);
   async function act(payload?: Record<string, unknown>) {

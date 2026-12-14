@@ -31,6 +31,30 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
     await runMigrationsAndSeed();
     const { briefing } = await import('../orchestrator/briefing.js');
     assert.equal((await briefing(db)).pending, 0);
+    const {replayStep} = await import('../orchestrator/replay.js');
+    const sandbox = await db.connect();
+    try {
+      await sandbox.query('BEGIN');
+      assert.equal((await sandbox.query('SELECT * FROM sales_replay')).rowCount,0);
+      const original={company:'Test',evidence:'Trasporto',notice:'100-2026',deadline:'2026-12-15',
+        crm:'Possibili corrispondenze CRM: 0',sources:[{url:'https://ted.europa.eu/it/notice/100-2026/html',title:'Gara',description:'Estratto'}]};
+      await sandbox.query("INSERT INTO sales_replay(case_id,sample,original) VALUES(gen_random_uuid(),'review',$1)",[original]);
+      const run=()=>replayStep(sandbox,async item=>({text:item.step===4?'RISCONTRO [1]':'Indizio [1]',model:'test'}),()=>{});
+      assert.equal(await run(),false);
+      await sandbox.query('UPDATE commercial_discovery SET enabled=true');
+      for(let step=0;step<5;step++){
+        assert.equal(await run(),true);
+        assert.equal(await run(),false);
+        await sandbox.query("UPDATE sales_replay SET updated=now()-interval '2 minutes'");
+      }
+      assert.equal(await run(),false);
+      const replay=(await sandbox.query('SELECT * FROM sales_replay')).rows[0];
+      assert.deepEqual(replay.assessment.issues,[]);
+      assert.equal(replay.notes.length,5);
+      assert.equal((await sandbox.query('SELECT * FROM sales_actions')).rowCount,0);
+      assert.equal((await sandbox.query('SELECT * FROM commercial_cases')).rowCount,0);
+    } finally {await sandbox.query('ROLLBACK');sandbox.release();}
+
     await db.query('DELETE FROM sales_awards');
     await db.query("INSERT INTO commercial_cases(company,weekly) VALUES ('Test',true)");
     await assert.rejects(db.query("INSERT INTO commercial_cases(company) VALUES ('TEST')"), {

@@ -52,8 +52,14 @@ async function bootstrap(): Promise<void> {
   // Healthcheck pubblico per Coolify / Docker
   app.get('/api/health', async (_req, res) => {
     try {
-      await getPool().query('SELECT 1');
-      res.json({ ok: true, ts: new Date().toISOString(), mcpVersion });
+      const status = await getPool().query(cfg.SEED_DEFAULT_MISSION ? 'SELECT 1' :
+        `SELECT CASE WHEN count(*)=0 THEN 'idle'
+            WHEN bool_or(attempts>=3) THEN 'degraded'
+            WHEN bool_and(step=5) THEN 'done'
+            WHEN bool_or(step>0) THEN 'running'
+            ELSE 'queued' END AS comparison FROM sales_replay`);
+      res.json({ ok: true, ts: new Date().toISOString(), mcpVersion,
+        release:'commercial-20261215.1', comparison:status.rows[0].comparison });
     } catch {
       res.status(503).json({ ok: false });
     }
