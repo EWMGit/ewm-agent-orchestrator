@@ -64,6 +64,12 @@ export function CommercialQueue() {
               : 'Nodo attivo. Un passaggio alla volta, secondo le risorse disponibili.'}{' '}
         Solo proposte interne, senza invii o modifiche al CRM.
       </p>
+      {data?.stats && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[['Cicli completati', data.stats.done],['Di cui da ricerca autonoma',data.stats.automatic],['Pratiche aperte',data.stats.pending],['Bloccate',data.stats.blocked]].map(([label,count])=>
+            <div key={label} className="rounded-xl border p-3"><strong className="block text-2xl">{count}</strong>{label}</div>)}
+        </div>
+      )}
       {data?.discovery && (
         <div className="space-y-2 rounded-xl border p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -82,12 +88,13 @@ export function CommercialQueue() {
             ambientale. Al massimo una nuova pratica ogni 6 ore. Le attività effettive e le gare vanno
             verificate.
           </p>
+          {data.discovery.enabled && data.stats && <Button disabled={busy || offline || data.paused || Date.parse(data.discovery.next_run)<=Date.now()} onClick={()=>act(api.searchNow)}>Anticipa la prossima ricerca</Button>}
           {data.discovery.outcome && <p className="text-sm">{data.discovery.outcome}</p>}
           {data.discovery.enabled && (
             <p className="text-sm text-label-2">
               {data.paused
                 ? 'In attesa della ripresa del nodo'
-                : 'Prossima ricerca a partire dal ' + date(data.discovery.next_run)}
+                : Date.parse(data.discovery.next_run)<=Date.now() ? 'Ricerca prevista appena la coda e le risorse sono libere' : 'Prossima ricerca a partire dal ' + date(data.discovery.next_run)}
             </p>
           )}
         </div>

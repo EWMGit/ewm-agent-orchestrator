@@ -324,6 +324,7 @@ export function App() {
         )}
         {tab === 'control' && (
           <ControlRoomPage
+            commercial={commercial}
             key={activeNodeId ?? 'local'}
             status={status}
             ollama={ollama}

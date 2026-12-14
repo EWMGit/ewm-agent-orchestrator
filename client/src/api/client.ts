@@ -97,7 +97,8 @@ export type CommercialCase = {
 
 export const api = {
   discovery: (enabled:boolean) => request('/api/commercial/cases/discovery',{method:'POST',body:JSON.stringify({enabled})}),
-  cases: () => request<{discovery?:{ enabled:boolean; next_run:string; outcome:string|null };paused:boolean; cases:CommercialCase[]}>('/api/commercial/cases'),
+  searchNow: () => request('/api/commercial/cases/now',{method:'POST'}),
+  cases: () => request<{stats?:{done:number;automatic:number;pending:number;blocked:number};discovery?:{ enabled:boolean; next_run:string; outcome:string|null };paused:boolean; cases:CommercialCase[]}>('/api/commercial/cases'),
   addCase: (company:string,evidence:string,weekly:boolean) => request('/api/commercial/cases',{
     method:'POST', body:JSON.stringify({company,evidence,weekly})
   }),
