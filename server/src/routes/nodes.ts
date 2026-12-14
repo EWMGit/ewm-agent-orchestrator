@@ -167,6 +167,87 @@ nodesRouter.post('/', async (req, res) => {
   });
 });
 
+const updateNodeSchema = z.object({
+  name: z.string().min(2).max(120).optional(),
+  section: z.string().min(2).max(60).optional(),
+  description: z.string().max(500).optional(),
+  base_url: z.string().url().optional(),
+  api_key: z.string().max(500).optional(),
+  enabled: z.boolean().optional(),
+});
+
+nodesRouter.patch('/:id', async (req, res) => {
+  const parsed = updateNodeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Aggiornamento server non valido', details: parsed.error.flatten() });
+    return;
+  }
+
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  let idx = 1;
+
+  if (parsed.data.name !== undefined) {
+    sets.push(`name = $${idx++}`);
+    values.push(parsed.data.name.trim());
+  }
+  if (parsed.data.section !== undefined) {
+    sets.push(`section = $${idx++}`);
+    values.push(parsed.data.section.trim());
+  }
+  if (parsed.data.description !== undefined) {
+    sets.push(`description = $${idx++}`);
+    values.push(parsed.data.description.trim());
+  }
+  if (parsed.data.base_url !== undefined) {
+    try {
+      const normalized = normalizeBaseUrl(parsed.data.base_url);
+      sets.push(`base_url = $${idx++}`);
+      values.push(normalized);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'URL non valido' });
+      return;
+    }
+  }
+  if (parsed.data.api_key !== undefined && parsed.data.api_key.trim() !== '') {
+    sets.push(`api_key_encrypted = $${idx++}`);
+    values.push(encryptSecret(parsed.data.api_key.trim()));
+  }
+  if (parsed.data.enabled !== undefined) {
+    sets.push(`enabled = $${idx++}`);
+    values.push(parsed.data.enabled);
+  }
+
+  if (sets.length === 0) {
+    res.status(400).json({ error: 'Nessun campo da aggiornare' });
+    return;
+  }
+
+  values.push(req.params.id);
+  const db = getPool();
+  const updated = await db.query<RemoteNodeRow>(
+    `UPDATE remote_nodes SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${idx} RETURNING *`,
+    values
+  );
+  if (updated.rows.length === 0) {
+    res.status(404).json({ error: 'Server non trovato' });
+    return;
+  }
+  const n = updated.rows[0];
+  res.json({
+    node: {
+      id: n.id,
+      name: n.name,
+      section: n.section,
+      description: n.description,
+      base_url: n.base_url,
+      has_api_key: Boolean(n.api_key_encrypted),
+      enabled: n.enabled,
+      created_at: n.created_at,
+    },
+  });
+});
+
 nodesRouter.delete('/:id', async (req, res) => {
   const db = getPool();
   const del = await db.query('DELETE FROM remote_nodes WHERE id = $1 RETURNING id', [req.params.id]);

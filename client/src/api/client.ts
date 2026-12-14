@@ -269,6 +269,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateNode: (
+    id: string,
+    patch: {
+      name?: string;
+      section?: string;
+      description?: string;
+      base_url?: string;
+      api_key?: string;
+      enabled?: boolean;
+    }
+  ) =>
+    request<{ node: { id: string } }>(`/api/nodes/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
   deleteNode: (id: string) =>
     request<{ ok: boolean }>(`/api/nodes/${id}`, { method: 'DELETE' }),
   nodeAction: (

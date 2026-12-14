@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ExternalLink, Pause, Play, Plus, RefreshCw, Send, Server, Trash2 } from 'lucide-react';
+import { ExternalLink, Pause, Pencil, Play, Plus, RefreshCw, Send, Server, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 import type { OrchestratorStatus } from '../types';
 import { Button, Capsule, EmptyState, PageHeader, Section } from '../ui';
@@ -13,13 +13,37 @@ export function NodesPage({ localStatus }: { localStatus: OrchestratorStatus | n
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Form nuovo server remoto
+  // Form nuovo/modifica server remoto
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [section, setSection] = useState('commerciale');
   const [description, setDescription] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [enabled, setEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
+
+  function openAddForm() {
+    setEditingId(null);
+    setName('');
+    setSection('commerciale');
+    setDescription('');
+    setBaseUrl('');
+    setApiKey('');
+    setEnabled(true);
+    setShowAdd(true);
+  }
+
+  function openEditForm(node: RemoteNode) {
+    setEditingId(node.id);
+    setName(node.name);
+    setSection(node.section);
+    setDescription(node.description);
+    setBaseUrl(node.base_url);
+    setApiKey('');
+    setEnabled(node.enabled);
+    setShowAdd(true);
+  }
 
   async function load() {
     setLoading(true);
@@ -38,22 +62,35 @@ export function NodesPage({ localStatus }: { localStatus: OrchestratorStatus | n
     void load();
   }, []);
 
-  async function handleCreate(e: FormEvent) {
+  async function handleSave(e: FormEvent) {
     e.preventDefault();
     setSaving(true);
     setError(null);
     setNotice(null);
     try {
-      await api.createNode({ name, section, description, base_url: baseUrl, api_key: apiKey });
+      if (editingId) {
+        await api.updateNode(editingId, {
+          name,
+          section,
+          description,
+          base_url: baseUrl,
+          enabled,
+          ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+        });
+        setNotice(`Server "${name}" aggiornato.`);
+      } else {
+        await api.createNode({ name, section, description, base_url: baseUrl, api_key: apiKey });
+        setNotice('Nuovo server di agenti collegato!');
+      }
+      setEditingId(null);
       setName('');
       setDescription('');
       setBaseUrl('');
       setApiKey('');
       setShowAdd(false);
-      setNotice('Nuovo server di agenti collegato!');
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Impossibile collegare il server');
+      setError(err instanceof Error ? err.message : 'Impossibile salvare il server');
     } finally {
       setSaving(false);
     }
@@ -101,7 +138,7 @@ export function NodesPage({ localStatus }: { localStatus: OrchestratorStatus | n
             <Button variant="gray" icon={<RefreshCw className="h-4 w-4" />} onClick={() => void load()}>
               Aggiorna
             </Button>
-            <Button variant="filled" icon={<Plus className="h-4 w-4" />} onClick={() => setShowAdd(!showAdd)}>
+            <Button variant="filled" icon={<Plus className="h-4 w-4" />} onClick={openAddForm}>
               Collega server
             </Button>
           </>
@@ -127,8 +164,8 @@ export function NodesPage({ localStatus }: { localStatus: OrchestratorStatus | n
       )}
 
       {showAdd && (
-        <Section title="Collega un altro server di agenti">
-          <form onSubmit={handleCreate} className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+        <Section title={editingId ? `Modifica server: ${name}` : 'Collega un altro server di agenti'}>
+          <form onSubmit={handleSave} className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
             <div>
               <label htmlFor="node-name" className="mb-1 block text-[12px] text-label-2">
                 Nome server / sezione
@@ -181,7 +218,7 @@ export function NodesPage({ localStatus }: { localStatus: OrchestratorStatus | n
               <input
                 id="node-key"
                 type="password"
-                placeholder="Chiave Bearer del nodo remoto"
+                placeholder={editingId ? 'Lascia vuoto per mantenere la chiave attuale' : 'Chiave Bearer del nodo remoto'}
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 className="field w-full"
@@ -199,13 +236,34 @@ export function NodesPage({ localStatus }: { localStatus: OrchestratorStatus | n
                 className="field w-full"
               />
             </div>
-            <div className="flex justify-end gap-2 sm:col-span-2">
-              <Button type="button" variant="gray" onClick={() => setShowAdd(false)}>
-                Annulla
-              </Button>
-              <Button type="submit" variant="filled" disabled={saving}>
-                {saving ? 'Salvataggio…' : 'Salva e collega'}
-              </Button>
+            <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2">
+              {editingId ? (
+                <label className="inline-flex items-center gap-2 text-[13px] text-label cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={(e) => setEnabled(e.target.checked)}
+                  />
+                  Server attivo
+                </label>
+              ) : (
+                <span />
+              )}
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="gray"
+                  onClick={() => {
+                    setShowAdd(false);
+                    setEditingId(null);
+                  }}
+                >
+                  Annulla
+                </Button>
+                <Button type="submit" variant="filled" disabled={saving}>
+                  {saving ? 'Salvataggio…' : editingId ? 'Salva modifiche' : 'Salva e collega'}
+                </Button>
+              </div>
             </div>
           </form>
         </Section>
@@ -306,6 +364,15 @@ export function NodesPage({ localStatus }: { localStatus: OrchestratorStatus | n
                           )}
                         </>
                       )}
+                      <Button
+                        size="sm"
+                        variant="gray"
+                        aria-label="Modifica server"
+                        icon={<Pencil className="h-3.5 w-3.5" />}
+                        onClick={() => openEditForm(n)}
+                      >
+                        Modifica
+                      </Button>
                       <Button
                         size="sm"
                         variant="gray"
