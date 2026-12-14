@@ -1,3 +1,4 @@
+import { recall, teamStep } from './team.js';
 import { srrStep } from './srr.js';
 import { edition, lesson, selectProducts, cautious } from './products.js';
 import { scanAwards, news, offices } from './intelligence.js';
@@ -165,6 +166,7 @@ async function studyNext(
         role: 'user',
         content: JSON.stringify({
           azienda: row.company,
+          memoria: await recall(client, row.company, 1),
           direttiva: row.goal,
           prodotti: row.knowledge,
           estratto: row.evidence.slice(0, 1600),
@@ -213,6 +215,12 @@ export async function commercialStep(report: (role: string) => void, tools = ser
         return true;
       }
       if (await paused()) return false;
+      if (await teamStep(client, report, tools, roles, validDraft)) {
+        if (await paused()) return false;
+        await client.query('COMMIT');
+        committed = true;
+        return true;
+      }
       if (
         tools === services &&
         ((await scanMarket(client, report)) ||
@@ -375,7 +383,13 @@ export async function commercialStep(report: (role: string) => void, tools = ser
             note =
               'Nessun capitolato fornito. Requisiti, scadenze e compatibilità EWM da verificare su documenti ufficiali.';
           } else if (item.step !== 3 || crm !== missingCrm) {
-            const messages = promptFor(item, crm);
+            const messages = promptFor(
+              {
+                ...item,
+                context: { ...item.context, memoria: await recall(client, item.company, item.step) },
+              },
+              crm,
+            );
             note = await tools.infer(messages);
             if (!validDraft(note)) {
               if (await paused()) return false;

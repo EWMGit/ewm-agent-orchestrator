@@ -1,3 +1,4 @@
+import { recall, teamInputs, teamAction, teamData } from '../orchestrator/team.js';
 import { summary, directive } from '../orchestrator/srr.js';
 import {
   products,
@@ -20,6 +21,7 @@ import { ollamaClient } from '../llm/ollamaClient.js';
 export const office = Router();
 const id = z.string().uuid();
 const input = z.discriminatedUnion('action', [
+  ...teamInputs,
   z.object({ action: z.literal('srr') }),
   z.object({
     action: z.literal('settings'),
@@ -111,6 +113,7 @@ office.get('/', async (_req, res) => {
     db.query('SELECT name,checked,next_run,result FROM sales_checks ORDER BY minutes'),
   ]);
   res.json({
+    team: await teamData(db),
     srr: summary((await db.query('SELECT * FROM sales_srr WHERE id=1')).rows[0]),
     catalogue: { edition, products },
     checks: checks.rows,
@@ -204,6 +207,7 @@ office.post('/', async (req, res) => {
           {
             role: 'user',
             content: JSON.stringify({
+              memoria: await recall(db, '', p.role),
               context: { ...context, knowledge: context.knowledge.slice(0, 500) },
               history: history.map((x) => ({
                 question: x.question.slice(0, 180),
@@ -241,7 +245,11 @@ office.post('/', async (req, res) => {
       );
       if (!lock.rowCount) return conflict();
     }
-    if (p.action === 'srr') {
+    if (p.action === 'remember' || p.action === 'assign' || p.action === 'retire' || p.action === 'resolve') {
+      const saved = await teamAction(client, p, actor);
+      if (!saved) return conflict();
+      detail = saved;
+    } else if (p.action === 'srr') {
       if (!(await client.query('INSERT INTO sales_srr(id) VALUES(1) ON CONFLICT DO NOTHING')).rowCount)
         return conflict();
       detail = directive;

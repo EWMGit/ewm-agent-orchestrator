@@ -295,6 +295,35 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
       } finally {
         conn.release();
       }
+      const { recall, routeFor } = await import('../orchestrator/team.js');
+      assert.deepEqual(routeFor('Ricerca gare e CRM'), [0, 1, 2, 3, 4]);
+      assert.equal(
+        await post({ action: 'remember', scope: 'cliente', company: 'Alfa', body: 'Promemoria Alfa' }),
+        200,
+      );
+      assert.equal((await recall(db, 'Beta', 2)).length, 0);
+      assert.equal((await recall(db, 'ALFA', 2)).length, 1);
+      assert.equal(await post({ action: 'assign', company: 'Alfa', instruction: 'Valuta gare' }), 200);
+      const task = async () => (await db.query('SELECT * FROM sales_tasks')).rows[0];
+      const run = () => commercialStep(() => {}, { ...tools, infer: async () => 'Nota interna' });
+      for (let n = 0; n < 3; n++) await run();
+      const t = await task();
+      assert.equal(t.state, 'review');
+      assert.deepEqual(
+        t.history.map((x: any) => x.role),
+        [0, 2, 4],
+      );
+      const move = {
+        action: 'resolve',
+        id: t.id,
+        version: t.version,
+        choice: 'revise',
+        feedback: 'Approfondisci',
+      };
+      assert.equal(await post(move), 200);
+      assert.equal(await post(move), 409);
+      assert.equal((await task()).step, 0);
+      assert.equal(await post({ ...move, version: t.version + 1, choice: 'cancelled' }), 200);
     } finally {
       server.close();
     }

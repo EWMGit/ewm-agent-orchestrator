@@ -13,9 +13,11 @@ const sections = [
   'Integrazioni',
   'Mercato e referenti',
   'Catalogo EWM',
+  'Incarichi e memoria',
 ];
 const stamp = (v: string) => new Date(v).toLocaleString('it-IT');
 type OfficeData = {
+  team?: TeamData;
   srr?: {
     active: boolean;
     finished: string | null;
@@ -94,16 +96,16 @@ export function Office() {
     refresh().catch(() => error('Ufficio non raggiungibile. Verifica il nodo selezionato.'));
   }, []);
   useEffect(() => {
-    if (!data?.srr?.active) return;
+    if (!data?.srr?.active && tab !== 10) return;
     const timer = setInterval(() => {
       if (!document.hidden)
         void api
           .office<OfficeData>()
-          .then((x) => set((old) => (old ? { ...old, srr: x.srr } : old)))
+          .then((x) => set((old) => (old ? { ...old, team: x.team, srr: x.srr } : old)))
           .catch(() => {});
     }, 20000);
     return () => clearInterval(timer);
-  }, [data?.srr?.active]);
+  }, [data?.srr?.active, tab]);
   async function act(payload?: Record<string, unknown>) {
     working(true);
     error('');
@@ -115,8 +117,10 @@ export function Office() {
         message(result.detail || 'Operazione completata');
       }
       await refresh();
+      return true;
     } catch (e) {
       error(e instanceof Error ? e.message : 'Operazione non riuscita');
+      return false;
     } finally {
       working(false);
     }
@@ -147,6 +151,19 @@ export function Office() {
       {data && (
         <Section title={sections[tab]}>
           <div className="space-y-4 p-5 text-sm" key={tab}>
+            {tab === 10 &&
+              (data.team ? (
+                <Team
+                  team={data.team}
+                  act={act}
+                  active={!!data.srr?.active}
+                  busy={busy}
+                  draft={draft}
+                  setDraft={setDraft}
+                />
+              ) : (
+                'Incarichi non disponibili su questo nodo.'
+              ))}
             {tab === 0 && data.srr && (
               <div className={card}>
                 <strong>
@@ -536,9 +553,7 @@ export function Office() {
             )}
             {tab === 5 && (
               <>
-                <p>
-                  Chat interna con memoria per ruolo. Per assegnare un lavoro usa Direzione o Coda & Pratiche.
-                </p>
+                <p>Chat interna con memoria per ruolo. Puoi trasferire la domanda in un nuovo incarico.</p>
                 <select className="field" value={role} onChange={(e) => select(Number(e.target.value))}>
                   {names.map((n, i) => (
                     <option key={i} value={i}>
@@ -571,6 +586,9 @@ export function Office() {
                     {busy ? 'Elaborazione…' : 'Chiedi al ruolo'}
                   </Button>
                 </form>
+                <Button disabled={busy || draft.trim().length < 5} onClick={() => setTab(10)}>
+                  Prepara incarico dalla domanda
+                </Button>
                 {data.messages
                   .filter((m) => m.role === role)
                   .map((m) => (
@@ -801,7 +819,7 @@ function Market({
 }: {
   data: OfficeData;
   busy: boolean;
-  act: (v: Record<string, unknown>) => Promise<void>;
+  act: (v: Record<string, unknown>) => Promise<boolean>;
 }) {
   const [q, setQ] = useState(''),
     [term, setTerm] = useState(''),
@@ -1081,5 +1099,254 @@ function Catalogue({
         </details>
       ))}
     </div>
+  );
+}
+
+type TeamData = {
+  memory: {
+    id: string;
+    scope: string;
+    role: number | null;
+    company: string;
+    body: string;
+    created: string;
+  }[];
+  tasks: {
+    id: string;
+    company: string;
+    instruction: string;
+    state: string;
+    route: number[];
+    step: number;
+    attempts: number;
+    version: number;
+    updated: string;
+    history: { role: number; text: string; crm?: string }[];
+  }[];
+};
+function Team({
+  team,
+  busy,
+  act,
+  active,
+  draft,
+  setDraft,
+}: {
+  team: TeamData;
+  busy: boolean;
+  act: (p: Record<string, unknown>) => Promise<boolean>;
+  active: boolean;
+  draft: string;
+  setDraft: (s: string) => void;
+}) {
+  const [scope, change] = useState('azienda'),
+    [body, note] = useState(''),
+    [company, client] = useState(''),
+    [query, filter] = useState('');
+  const states: Record<string, string> = {
+    queued: 'In coda',
+    blocked: 'Bloccato dopo tre tentativi',
+    review: 'Da verificare',
+    done: 'Chiuso',
+    cancelled: 'Annullato',
+  };
+  return (
+    <>
+      <p>
+        Direzione assegna il lavoro agli specialisti. Il verificatore ti restituisce la sintesi per la
+        revisione. Nessun invio o modifica al CRM.
+      </p>
+      {active && <strong>La ricerca SRR ha precedenza su questi incarichi.</strong>}
+      <form
+        className={card}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const f = new FormData(e.currentTarget);
+          if (
+            await act({
+              action: 'assign',
+              instruction: draft,
+              company: f.get('company'),
+              specialist: Number(f.get('role')),
+            })
+          )
+            setDraft('');
+        }}
+      >
+        <strong>Nuovo incarico</strong>
+        <textarea
+          className="field"
+          placeholder="Descrivi il risultato che ti serve"
+          required
+          minLength={5}
+          maxLength={1000}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <input
+          name="company"
+          className="field"
+          maxLength={180}
+          placeholder="Ragione sociale esatta per richiamare note e pratiche (facoltativa)"
+        />
+        <select name="role" className="field">
+          {['Automatico in base al testo', ...names.slice(1, 4)].map((s, i) => (
+            <option key={i} value={i}>
+              {s}
+            </option>
+          ))}
+        </select>
+        <Button type="submit" disabled={busy}>
+          Assegna al reparto
+        </Button>
+      </form>
+      <details className={card}>
+        <summary className="cursor-pointer">Memoria permanente · {team.memory.length} note attive</summary>
+        <p>
+          Ogni ruolo legge le due note più recenti per ambito applicabile, fino a 260 caratteri ciascuna. Le
+          note cliente richiedono la ragione sociale esatta.
+        </p>
+        <form
+          className="grid gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const f = new FormData(e.currentTarget);
+            if (await act({ action: 'remember', scope, role: Number(f.get('role')), company, body }))
+              note('');
+          }}
+        >
+          <select className="field" value={scope} onChange={(e) => change(e.target.value)}>
+            {['azienda', 'ruolo', 'cliente', 'strategia'].map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+          {scope === 'cliente' && (
+            <input
+              className="field"
+              required
+              maxLength={180}
+              value={company}
+              onChange={(e) => client(e.target.value)}
+              placeholder="Ragione sociale"
+            />
+          )}
+          {scope === 'ruolo' && (
+            <select className="field" name="role">
+              {names.map((s, i) => (
+                <option key={i} value={i}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          )}
+          <textarea
+            className="field"
+            required
+            minLength={3}
+            maxLength={800}
+            value={body}
+            onChange={(e) => note(e.target.value)}
+            placeholder="Inserisci solo informazioni verificate"
+          />
+          <Button type="submit" disabled={busy}>
+            Conferma e memorizza
+          </Button>
+        </form>
+        <input
+          className="field"
+          placeholder="Cerca nelle note"
+          value={query}
+          onChange={(e) => filter(e.target.value)}
+        />
+        {team.memory
+          .filter((m) =>
+            (m.scope + ' ' + m.company + ' ' + m.body).toLowerCase().includes(query.toLowerCase()),
+          )
+          .map((m) => (
+            <div key={m.id} className={card}>
+              <strong>
+                {m.scope} · {m.company || (m.role !== null ? names[m.role] : 'EWM')} · {stamp(m.created)}
+              </strong>
+              <p>{m.body}</p>
+              <Button disabled={busy} onClick={() => act({ action: 'retire', id: m.id })}>
+                Archivia nota
+              </Button>
+            </div>
+          ))}
+      </details>
+      {team.tasks.map((t) => {
+        const move = (choice: string, feedback = '') =>
+          act({ action: 'resolve', choice, feedback, id: t.id, version: t.version });
+        return (
+          <article className={card} key={t.id}>
+            <strong>
+              {states[t.state]} · {t.company || 'Reparto'} · {stamp(t.updated)}
+            </strong>
+            <p className="whitespace-pre-wrap">{t.instruction}</p>
+            <p>
+              {t.route.map((r, i) => (i < t.step ? '✓ ' : i === t.step ? '→ ' : '') + names[r]).join(' · ')}
+            </p>
+            {t.attempts > 0 && <p>Tentativi falliti · {t.attempts}/3</p>}
+            {t.history.map((h, i) => (
+              <details key={i} open={i === t.history.length - 1}>
+                <summary className="cursor-pointer">{names[h.role] || 'Revisore'}</summary>
+                <p className="whitespace-pre-wrap">{h.text}</p>
+                {h.role === 3 && <small>Eco CRM · {h.crm}</small>}
+              </details>
+            ))}
+            {t.state === 'review' && (
+              <>
+                <form
+                  className="grid gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void move('revise', String(new FormData(e.currentTarget).get('feedback')));
+                  }}
+                >
+                  <input
+                    required
+                    name="feedback"
+                    className="field"
+                    placeholder="Indica cosa approfondire"
+                    maxLength={500}
+                  />
+                  <Button disabled={busy} type="submit">
+                    Rimanda al reparto
+                  </Button>
+                </form>
+                <Button disabled={busy} onClick={() => move('done')}>
+                  Chiudi incarico
+                </Button>
+                <Button
+                  disabled={busy}
+                  onClick={(e) => {
+                    note(t.history.at(-1)?.text.slice(0, 800) || '');
+                    client(t.company);
+                    change(t.company ? 'cliente' : 'strategia');
+                    const d = e.currentTarget.closest('article')?.parentElement?.querySelector('details');
+                    if (d) {
+                      d.open = true;
+                      d.scrollIntoView();
+                    }
+                  }}
+                >
+                  Rivedi per la memoria
+                </Button>
+              </>
+            )}
+            {t.state === 'blocked' && (
+              <Button disabled={busy} onClick={() => move('retry')}>
+                Riprova
+              </Button>
+            )}
+            {['queued', 'blocked', 'review'].includes(t.state) && (
+              <Button disabled={busy} variant="gray" onClick={() => move('cancelled')}>
+                Annulla incarico
+              </Button>
+            )}
+          </article>
+        );
+      })}
+    </>
   );
 }
