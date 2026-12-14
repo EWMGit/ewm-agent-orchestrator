@@ -38,6 +38,7 @@ export async function lookup(e: Entity) {
   );
 }
 export function markdown(rows: Row[]) {
+  const municipalities = [26,17,15,8,28,15,15,19,47,57,4,21,38,23,12,21,14,11];
   const lines = [
     '# Sicilia · Governance delle SRR',
     '',
@@ -59,6 +60,7 @@ export function markdown(rows: Row[]) {
     lines.push(
       '## ' + (i + 1) + '. SRR ' + e.name,
       '',
+      '- Comuni serviti nella rilevazione ARERA — '+municipalities[i],
       '- Presidenza riportata — ' + e.chair,
       '- Vicepresidenza — ' + (e.vice || 'Da verificare'),
       '- Altri consiglieri identificati — ' + (e.board || 'Da verificare'),
