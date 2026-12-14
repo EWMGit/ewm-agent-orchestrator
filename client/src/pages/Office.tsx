@@ -20,7 +20,44 @@ const sections = [
   'Risultati e strategia',
 ];
 const stamp = (v: string) => new Date(v).toLocaleString('it-IT');
+type Briefing = {
+  checked: string; today: string; pending: number; drafts: number; due: number;
+  urgent: number; blocked: number; missing: number; reviewed: number;
+  notices: {code: string; buyer: string; title: string; day: string}[];
+};
+function DailyBrief({b, open}: {b: Briefing; open: (tab: number) => void}) {
+  return (
+    <section className={card} aria-label="Riepilogo commerciale">
+      <div className="flex flex-wrap justify-between gap-2">
+        <strong>Roberto · Priorità del giorno</strong>
+        <small>Aggiornato {stamp(b.checked)}</small>
+      </div>
+      <p>{b.urgent ? 'Controlla subito gli orari delle gare di oggi.' :
+        b.pending + b.drafts ? 'Hai proposte o bozze da esaminare.' : 'Nessuna approvazione in attesa.'}</p>
+      <div className="grid gap-2 sm:grid-cols-3">
+        {([['Proposte da decidere',b.pending,3],['Bozze CRM aperte',b.drafts,11],
+           ['Gare entro dopodomani',b.due,1]] as const).map(([label,count,tab]) => (
+          <button key={label} onClick={()=>open(tab)} className="rounded-lg border border-current/20 p-3 text-left hover:underline">
+            <span className="block text-2xl font-semibold">{count}</span>{label}
+          </button>
+        ))}
+      </div>
+      {b.notices.map(n => (
+        <a key={n.code} href={'https://ted.europa.eu/it/notice/'+encodeURIComponent(n.code)+'/html'}
+           target="_blank" rel="noreferrer" className="block text-sm hover:underline">
+          <strong>{n.day===b.today?'Oggi':n.day.split('-').reverse().join('/')}</strong>
+          {' · '}{n.buyer} · {n.title.slice(0,100)} · TED ↗
+        </a>
+      ))}
+      {b.due>5 && <p>Prime cinque scadenze su {b.due}. Verifica termini ed eventuali rettifiche su TED.</p>}
+      <button className="text-sm underline" onClick={()=>open(2)}>
+        Ultimo ciclo per pratica · {b.reviewed} da valutare · {b.blocked} bloccate · {b.missing} concluse senza giudizio
+      </button>
+    </section>
+  );
+}
 type OfficeData = {
+  briefing?: Briefing;
   crmDrafts?: { id: string; draft: Seed; created: string }[];
   team?: TeamData;
   srr?: {
@@ -58,7 +95,7 @@ type OfficeData = {
     id: string;
     company: string;
     decision: string;
-    assessment?: { score: number; issues: string[]; recommendation: string };
+    assessment?: { score: number; issues: string[]; recommendation: string; next?: { owner: string; task: string } };
     notice?: string;
     modules?: string[];
     edition?: string;
@@ -157,7 +194,7 @@ export function Office() {
             }}
           >
             {s}
-            {i === 3 && data ? ' · ' + data.actions.filter((x) => x.status === 'pending').length : ''}
+            {i === 3 && data ? ' · ' + (data.briefing?.pending ?? data.actions.filter((x) => x.status === 'pending').length) : ''}
           </Button>
         ))}
         <Button disabled={busy} onClick={() => act()}>
@@ -213,6 +250,7 @@ export function Office() {
               ) : (
                 'Incarichi non disponibili su questo nodo.'
               ))}
+            {tab === 0 && data.briefing && <DailyBrief b={data.briefing} open={setTab} />}
             {tab === 0 && data.srr && (
               <div className={card}>
                 <strong>
@@ -444,6 +482,7 @@ export function Office() {
                           <p>{c.study}</p>
                         </div>
                       )}
+                      {c.assessment?.next && <p><strong>{c.assessment.next.owner}</strong> · {c.assessment.next.task}</p>}
                       {c.assessment?.issues.map((i) => (
                         <p key={i} className="font-semibold">
                           {i}

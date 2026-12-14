@@ -1,3 +1,4 @@
+import { romeDate } from '../orchestrator/romeDate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 if (process.env.COMMERCIAL_TEST_DATABASE)
@@ -28,6 +29,8 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
       null,
     );
     await runMigrationsAndSeed();
+    const { briefing } = await import('../orchestrator/briefing.js');
+    assert.equal((await briefing(db)).pending, 0);
     await db.query('DELETE FROM sales_awards');
     await db.query("INSERT INTO commercial_cases(company,weekly) VALUES ('Test',true)");
     await assert.rejects(db.query("INSERT INTO commercial_cases(company) VALUES ('TEST')"), {
@@ -45,6 +48,7 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
     assert.equal(await tick(), false);
     const item = (await db.query('SELECT * FROM commercial_cases')).rows[0];
     assert.equal(item.step, 5);
+    assert.equal((await briefing(db)).blocked, 1);
     assert.match(item.notes[3], /non configurato/);
     assert.match(item.notes[3], /Nessun contatto proposto/);
     await db.query('UPDATE commercial_cases SET due=now()');
@@ -139,7 +143,7 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
     const client = await db.connect();
     try {
       await client.query('BEGIN');
-      const date = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+      const date = (days: number) => romeDate(new Date(), days);
       await scanMarket(
         client,
         () => {},
@@ -158,6 +162,9 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
     } finally {
       client.release();
     }
+    const daily = await briefing(db);
+    assert.equal(daily.due, 2);
+    assert.equal(daily.notices[0].code, '3-2026');
     const c = (await db.query('SELECT * FROM commercial_cases WHERE notice IS NOT NULL')).rows;
     assert.deepEqual(
       c.map((r) => r.notice),
@@ -338,6 +345,15 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
       );
       assert.equal((await recall(db, 'Beta', 2)).length, 0);
       assert.equal((await recall(db, 'ALFA', 2)).length, 1);
+      await db.query(`INSERT INTO sales_memory(scope,company,body,actor,created,retired) VALUES
+        ('cliente','Alfa','Pesatura bilance','test',now()-interval '3 days',NULL),
+        ('cliente','Alfa','Nuova sede','test',now(),NULL),
+        ('cliente','Alfa','Pesatura bilance archiviata','test',now(),now()),
+        ('cliente','Beta','Pesatura bilance riservata','test',now(),NULL)`);
+      const memory = await recall(db, 'Alfa', 2, 'Quali bilance per la pesatura?');
+      assert.equal(memory[0].nota, 'Pesatura bilance');
+      assert.equal(memory.length, 2);
+      assert.equal((await recall(db, '', 2, 'bilance')).length, 0);
       assert.equal(await post({ action: 'assign', company: 'Alfa', instruction: 'Valuta gare' }), 200);
       const task = async () => (await db.query('SELECT * FROM sales_tasks')).rows[0];
       const run = () => commercialStep(() => {}, { ...tools, infer: async () => 'Nota interna' });

@@ -1,3 +1,4 @@
+import { briefing } from '../orchestrator/briefing.js';
 import { resultInputs, recordOutcome, results } from '../orchestrator/results.js';
 import { recall, teamInputs, teamAction, teamData } from '../orchestrator/team.js';
 import { summary, directive } from '../orchestrator/srr.js';
@@ -138,7 +139,7 @@ office.get('/', async (_req, res) => {
       `SELECT id,company,decision,step,assessment,study,notice,context->'modules' AS modules,context->>'edition' AS edition,notes->>3 AS proposal,notes->>4 AS verdict,updated FROM commercial_cases WHERE step=5 ORDER BY updated DESC LIMIT 100`,
     ),
     db.query(
-      "SELECT a.*,EXISTS(SELECT 1 FROM commercial_cases c WHERE c.id=a.case_id AND c.step=5 AND c.decision='review' AND (c.notice IS NULL OR EXISTS (SELECT 1 FROM sales_notices n WHERE n.code=c.notice AND n.deadline>current_date))) AS eligible FROM sales_actions a ORDER BY (a.status='pending') DESC,a.created DESC LIMIT 100",
+      "SELECT a.*,EXISTS(SELECT 1 FROM commercial_cases c WHERE c.id=a.case_id AND c.step=5 AND c.decision='review' AND (c.notice IS NULL OR EXISTS (SELECT 1 FROM sales_notices n WHERE n.code=c.notice AND n.deadline>current_date))) AS eligible FROM sales_actions a ORDER BY (a.status='pending') DESC,eligible DESC,a.created DESC LIMIT 100",
     ),
     db.query(
       'SELECT e.*,c.company FROM sales_events e LEFT JOIN commercial_cases c ON e.case_id=c.id ORDER BY e.id DESC LIMIT 50',
@@ -153,6 +154,7 @@ office.get('/', async (_req, res) => {
     db.query('SELECT name,checked,next_run,result FROM sales_checks ORDER BY minutes'),
   ]);
   res.json({
+    briefing: await briefing(db),
     crmDrafts: (
       await db.query(
         'SELECT id,draft,created FROM sales_crm_drafts WHERE archived IS NULL ORDER BY created DESC',
@@ -313,7 +315,7 @@ office.post('/', async (req, res) => {
           {
             role: 'user',
             content: JSON.stringify({
-              memoria: await recall(db, '', p.role),
+              memoria: await recall(db, '', p.role, query),
               context: { ...context, knowledge: context.knowledge.slice(0, 500) },
               history: history.map((x) => ({
                 question: x.question.slice(0, 180),

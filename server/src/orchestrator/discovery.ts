@@ -30,7 +30,7 @@ export async function discover(db: PoolClient, search: typeof searchGleif, repor
   if (!state) return false;
   const notice = (
     await db.query(
-      `SELECT * FROM sales_notices n WHERE NOT queued AND deadline>current_date AND checked>now()-interval '3 hours' AND published>=current_date-30
+      `SELECT * FROM sales_notices n WHERE NOT queued AND deadline>=(now() AT TIME ZONE 'Europe/Rome')::date AND checked>now()-interval '3 hours' AND published>=current_date-30
  AND ($1='' OR strpos(lower(buyer||' '||title||' '||description),$1)>0)
  AND NOT EXISTS(SELECT 1 FROM commercial_cases c WHERE lower(c.company)=lower(n.buyer) AND (step<5 OR weekly))
  ORDER BY deadline,published DESC LIMIT 1`,

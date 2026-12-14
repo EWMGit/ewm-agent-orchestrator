@@ -1,3 +1,4 @@
+import { romeDate } from './romeDate.js';
 import { execFile } from 'node:child_process';
 import type { PoolClient } from 'pg';
 import { getConfig } from '../config.js';
@@ -33,8 +34,8 @@ export function parseNotices(rows: any[], today: string) {
   });
 }
 export async function tedSearch() {
-  const today = new Date().toISOString().slice(0, 10);
-  const since = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10).replaceAll('-', '');
+  const today = romeDate();
+  const since = romeDate(new Date(), -30).replaceAll('-', '');
   const r = await fetch('https://api.ted.europa.eu/v3/notices/search', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -86,7 +87,7 @@ export async function scanMarket(db: PoolClient, report: (s: string) => void, se
   let status = notices.length + ' avvisi italiani consultati';
   const candidate = (
     await db.query(
-      `SELECT * FROM sales_notices n WHERE NOT queued AND deadline>current_date AND checked>=now() AND published>=current_date-30
+      `SELECT * FROM sales_notices n WHERE NOT queued AND deadline>=(now() AT TIME ZONE 'Europe/Rome')::date AND checked>=now() AND published>=current_date-30
  AND ($1='' OR strpos(lower(buyer||' '||title||' '||description),lower($1))>0)
  AND NOT EXISTS(SELECT 1 FROM commercial_cases c WHERE lower(c.company)=lower(n.buyer) AND (step<5 OR weekly))
  ORDER BY deadline,published DESC LIMIT 1`,
@@ -104,7 +105,7 @@ export async function scanMarket(db: PoolClient, report: (s: string) => void, se
 export async function queueNotice(db: Pick<PoolClient, 'query'>, n: any) {
   const r = await db.query(
     `WITH added AS (INSERT INTO commercial_cases(company,evidence,notice,sources,priority)
- SELECT buyer,left(title||E'\\n'||description,1700),code,$2,2 FROM sales_notices WHERE code=$1 AND NOT queued AND deadline>current_date
+ SELECT buyer,left(title||E'\\n'||description,1700),code,$2,2 FROM sales_notices WHERE code=$1 AND NOT queued AND deadline>=(now() AT TIME ZONE 'Europe/Rome')::date
  ON CONFLICT DO NOTHING RETURNING notice)
  UPDATE sales_notices SET queued=true WHERE code IN (SELECT notice FROM added)`,
     [

@@ -10,6 +10,9 @@ const envSchema = z.object({
     .min(1)
     .default('postgres://orchestrator:orchestrator_dev_pass@localhost:5432/orchestrator'),
   OLLAMA_BASE_URL: z.string().url().default('http://ollama:11434'),
+  COMMERCIAL_EMBED_MODEL: z.string().optional(),
+  COMMERCIAL_REVIEW_MODEL: z.string().optional(),
+  COMMERCIAL_CONTEXT: z.coerce.number().int().min(4096).max(16384).default(4096),
   DEFAULT_MODEL: z.string().min(1).default('gemma4:26b'),
   SESSION_SECRET: z
     .string()

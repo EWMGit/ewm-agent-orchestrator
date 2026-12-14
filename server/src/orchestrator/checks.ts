@@ -84,7 +84,7 @@ export async function officeCheck(
       `UPDATE sales_actions SET status='cancelled',reviewed=now(),reason='Termine TED raggiunto o assente' WHERE status='pending' AND case_id IN (SELECT c.id FROM commercial_cases c JOIN sales_notices n ON n.code=c.notice WHERE n.deadline<=current_date OR n.deadline IS NULL)`,
     );
     const soon = await db.query(
-      `SELECT code FROM sales_notices WHERE queued AND deadline>current_date AND deadline<=current_date+7 ORDER BY deadline LIMIT 10`,
+      `SELECT code FROM sales_notices WHERE queued AND deadline>=(now() AT TIME ZONE 'Europe/Rome')::date AND deadline<=current_date+7 ORDER BY deadline LIMIT 10`,
     );
     const pending = await db.query("SELECT count(*) FROM sales_actions WHERE status='pending'");
     result =

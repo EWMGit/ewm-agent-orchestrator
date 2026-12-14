@@ -1,3 +1,4 @@
+import { recall } from './localMemory.js';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { lesson, cautious } from './products.js';
@@ -36,16 +37,7 @@ export function routeFor(text: string, specialist = 0) {
   if (/crm|contatt|follow|relazion|client|email|bozza|richiam/i.test(text)) steps.push(3);
   return [0, ...(steps.length ? steps : [1, 2, 3]), 4];
 }
-export async function recall(db: Pool | PoolClient, name: string, role: number) {
-  return (
-    await db.query(
-      `SELECT scope,left(body,260) AS nota FROM (
- SELECT *,row_number() OVER(PARTITION BY scope ORDER BY created DESC) AS n FROM sales_memory
- WHERE retired IS NULL AND (scope IN ('azienda','strategia') OR (scope='ruolo' AND role=$2) OR (scope='cliente' AND lower(company)=lower(trim($1)) AND company<>''))) m WHERE n<=2 ORDER BY n,scope`,
-      [name, role],
-    )
-  ).rows;
-}
+export { recall } from './localMemory.js';
 export async function teamData(db: Pool) {
   return {
     memory: (
@@ -148,7 +140,7 @@ export async function teamStep(
         )
       ).rows
     : [];
-  const memory = await recall(db, t.company, role);
+  const memory = await recall(db, t.company, role, t.instruction);
   let output = '',
     crm = 'Non consultato';
   try {

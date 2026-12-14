@@ -1,3 +1,5 @@
+import { romeDate } from './romeDate.js';
+import { nextCheck } from './commercialPlan.js';
 import { risk } from './products.js';
 export type Assessment = { score: number; issues: string[]; recommendation: string; checked: string };
 export function assess(
@@ -20,7 +22,7 @@ export function assess(
   const tender = Boolean(
     c.notice && c.sources.some((s) => s.url === 'https://ted.europa.eu/it/notice/' + c.notice + '/html'),
   );
-  const current = tender && deadline && deadline > now.toISOString().slice(0, 10);
+  const current = tender && deadline && deadline > romeDate(now);
   const awarded =
     c.award &&
     c.sources.some(
@@ -30,8 +32,8 @@ export function assess(
           (c.award?.startsWith('ANAC-') &&
             s.url.startsWith('https://pubblicitalegale.anticorruzione.it/bandi/'))),
     );
-  if (!exact && !tender && !awarded) issues.push('Identità da verificare su una fonte univoca');
-  if (c.notice && !current) issues.push('Termine assente, raggiunto o trascorso');
+  if ((!exact && !tender && !awarded) || /^(TPA|ORG|LOT)-\d+$/i.test(c.company)) issues.push('Identità da verificare su una fonte univoca');
+  if (c.notice && !current) issues.push(deadline === romeDate(now) ? 'Termine oggi, verificare ora e proroghe' : 'Termine assente, raggiunto o trascorso');
   if (/sospes|revocat|rettific|annullat|simulat|prova interna/i.test(c.evidence))
     issues.push('Controllare sospensioni, rettifiche o dati simulati');
   if (crm.includes('non univoco')) issues.push('Abbinamento CRM da verificare');
@@ -53,6 +55,7 @@ export function assess(
     (/riscontro esatto/i.test(crm) ? 20 : 0);
   return {
     score,
+    next: nextCheck(c, issues, score),
     issues,
     recommendation: issues.length ? 'Rivedere' : score >= 65 ? 'Valutare in direzione' : 'Monitorare',
     checked: now.toISOString(),
