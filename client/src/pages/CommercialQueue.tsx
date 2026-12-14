@@ -64,6 +64,34 @@ export function CommercialQueue() {
               : 'Nodo attivo. Un passaggio alla volta, secondo le risorse disponibili.'}{' '}
         Solo proposte interne, senza invii o modifiche al CRM.
       </p>
+      {data?.discovery && (
+        <div className="space-y-2 rounded-xl border p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold">
+              Ricerca autonoma · {data.discovery.enabled ? 'Abilitata' : 'Disattivata'}
+            </h3>
+            <Button
+              disabled={busy || offline}
+              onClick={() => act(() => api.discovery(!data.discovery?.enabled))}
+            >
+              {data.discovery.enabled ? 'Ferma ricerca' : 'Avvia ricerca autonoma'}
+            </Button>
+          </div>
+          <p className="text-sm">
+            A coda libera cerca nel registro GLEIF aziende italiane attive con codice LEI nel settore
+            ambientale. Al massimo una nuova pratica ogni 6 ore. Le attività effettive e le gare vanno
+            verificate.
+          </p>
+          {data.discovery.outcome && <p className="text-sm">{data.discovery.outcome}</p>}
+          {data.discovery.enabled && (
+            <p className="text-sm text-label-2">
+              {data.paused
+                ? 'In attesa della ripresa del nodo'
+                : 'Prossima ricerca a partire dal ' + date(data.discovery.next_run)}
+            </p>
+          )}
+        </div>
+      )}
       <ol className="grid gap-2 sm:grid-cols-5">
         {roles.map((role, i) => (
           <li className="rounded-xl border p-3 text-sm" key={role}>
