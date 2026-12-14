@@ -1,3 +1,4 @@
+import { risk } from './products.js';
 export type Assessment = { score: number; issues: string[]; recommendation: string; checked: string };
 export function assess(
   c: {
@@ -13,6 +14,7 @@ export function assess(
   now = new Date(),
 ) {
   const issues: string[] = [];
+  if (c.notes.some(risk)) issues.push('Importo o promessa da validare con la direzione');
   const lei = c.sources.filter((s) => s.url.startsWith('https://search.gleif.org/#/record/'));
   const exact = lei.filter((s) => s.title.toLowerCase() === c.company.toLowerCase()).length === 1;
   const tender = Boolean(

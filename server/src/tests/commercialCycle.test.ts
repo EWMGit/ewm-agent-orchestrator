@@ -249,6 +249,13 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
           })
         ).status;
       const state = (await (await fetch(url)).json()) as any;
+      assert.ok(state.catalogue.products.length >= 38);
+      assert.ok(
+        state.cases.some(
+          (x: any) =>
+            x.notice === '3-2026' && x.modules.includes('RFID') && x.edition === state.catalogue.edition,
+        ),
+      );
       assert.equal(state.actions.length, 1);
       const approve = { action: 'decide', approve: true, id: state.actions[0].id, reason: 'Solo prova' };
       assert.equal(await post(approve), 200);
