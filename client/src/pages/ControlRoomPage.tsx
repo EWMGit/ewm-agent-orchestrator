@@ -423,6 +423,7 @@ export function ControlRoomPage({
                   <tr className="shadow-[inset_0_-0.5px_0_var(--separator)]">
                     <th className="px-4 py-2.5 font-medium">Ora</th>
                     <th className="px-3 py-2.5 font-medium">Agente</th>
+                    <th className="px-3 py-2.5 font-medium">Modello</th>
                     <th className="px-3 py-2.5 font-medium">Target</th>
                     <th className="px-3 py-2.5 font-medium">Stato</th>
                     <th className="px-3 py-2.5 text-right font-medium">tok/s</th>
@@ -439,6 +440,9 @@ export function ControlRoomPage({
                         <td className="px-3 py-2.5 font-medium whitespace-nowrap text-label">
                           {r.cycle_order ? <span className="mr-1 text-label-3">{r.cycle_order}</span> : null}
                           {r.agent_name ?? '–'}
+                        </td>
+                        <td className="max-w-[140px] truncate px-3 py-2.5 font-mono text-[12px] text-label-2" title={r.model_used || '–'}>
+                          {r.model_used || '–'}
                         </td>
                         <td className="max-w-[200px] truncate px-3 py-2.5 text-label-2" title={r.target_label}>
                           {r.target_label}
