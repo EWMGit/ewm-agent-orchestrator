@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { readContacts, searchGleif } from '../orchestrator/commercialSources.js';
 import { getPool } from '../db/pool.js';
-import { commercialBusy } from '../orchestrator/commercialCycle.js';
+import { commercialBusy, visibleNote } from '../orchestrator/commercialCycle.js';
 import { z } from 'zod';
 import { getConfig } from '../config.js';
 import { ollamaClient } from '../llm/ollamaClient.js';
@@ -96,7 +96,7 @@ commercialRouter.get('/cases', async (_req, res) => {
   const db = getPool();
   const { rows } = await db.query(`SELECT * FROM commercial_cases
     ORDER BY (step<5 OR weekly) DESC, updated DESC LIMIT 100`);
-  res.json({ cases: rows, paused: (await db.query('SELECT paused FROM system_settings WHERE id=1')).rows[0].paused });
+  res.json({ cases: rows.map(row => ({ ...row, notes: row.notes.map(visibleNote) })), paused: (await db.query('SELECT paused FROM system_settings WHERE id=1')).rows[0].paused });
 });
 
 commercialRouter.post('/cases', async (req, res) => {

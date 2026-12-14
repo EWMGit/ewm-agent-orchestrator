@@ -33,6 +33,18 @@ type Case = {
 };
 let busy = false;
 export const commercialBusy = () => busy;
+const missingCrm = 'Eco CRM non configurato, verifica manuale necessaria';
+const manualCheck = 'Verificare la ragione sociale e il codice LEI prima di cercare eventuali duplicati in Eco CRM. Nessun contatto proposto.';
+export function validDraft(text: string) {
+  return text.trim().length > 0 && !/[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}]/u.test(text);
+}
+
+export function visibleNote(text: string) {
+  if (validDraft(text)) return text;
+  if (text.startsWith(missingCrm)) return missingCrm + '\n' + manualCheck;
+  return 'Bozza esclusa per lingua inattesa. Ripetere la verifica.';
+}
+
 export function promptFor(item: Case, crm: string) {
   const [role, instruction] = roles[item.step];
   return [
@@ -47,7 +59,7 @@ export function promptFor(item: Case, crm: string) {
         estratto: item.evidence,
         fonti: item.sources.map((s, i) => [i + 1, s.title.slice(0, 120), s.description.slice(0, 110)]),
         crm,
-        pareri: item.notes.map((n) => n.slice(0, 450)),
+        pareri: item.notes.map((n) => visibleNote(n).slice(0, 450)),
       }),
     },
   ];
@@ -110,13 +122,23 @@ export async function commercialStep(report: (role: string) => void, tools = ser
             const contacts = await tools.contacts(item.company);
             crm =
               contacts === null
-                ? 'Eco CRM non configurato, verifica manuale necessaria'
+                ? missingCrm
                 : 'Possibili corrispondenze CRM (massimo 20): ' + contacts.length;
           } else if (item.step === 4) crm = item.notes[3].split('\n')[0];
           if (await paused()) return false;
           problem = 'Analisi locale non riuscita';
-          const note = await tools.infer(promptFor(item, crm));
-          if (!note) throw new Error();
+          let note = manualCheck;
+          if (item.step !== 3 || crm !== missingCrm) {
+            const messages = promptFor(item, crm);
+            note = await tools.infer(messages);
+            if (!validDraft(note)) {
+              if (await paused()) return false;
+              problem = 'Bozza vuota o in lingua inattesa';
+              messages[0].content += ' Scrivi esclusivamente in italiano, con caratteri latini. Usa due frasi brevi.';
+              note = await tools.infer(messages);
+              if (!validDraft(note)) throw new Error();
+            }
+          }
           if (await paused()) return false;
           item.notes.push((item.step === 3 ? crm + '\n' : '') + note);
           await client.query(

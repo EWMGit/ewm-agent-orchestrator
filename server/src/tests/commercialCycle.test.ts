@@ -6,7 +6,7 @@ if (process.env.COMMERCIAL_TEST_DATABASE)
     SEED_DEFAULT_MISSION: 'false',
     START_PAUSED: 'true',
   });
-const { commercialStep, promptFor } = await import('../orchestrator/commercialCycle.js');
+const { commercialStep, promptFor, visibleNote, validDraft } = await import('../orchestrator/commercialCycle.js');
 import { getPool, runMigrationsAndSeed, closePool } from '../db/pool.js';
 
 test('i dati esterni restano separati dalle istruzioni', () => {
@@ -43,6 +43,7 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
     const item = (await db.query('SELECT * FROM commercial_cases')).rows[0];
     assert.equal(item.step, 5);
     assert.match(item.notes[3], /non configurato/);
+    assert.match(item.notes[3], /Nessun contatto proposto/);
     await db.query('UPDATE commercial_cases SET due=now()');
     await tick();
     assert.equal((await db.query('SELECT * FROM commercial_cases')).rowCount, 2);
@@ -60,4 +61,13 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
   } finally {
     await closePool();
   }
+});
+
+test('esclude le bozze miste anche nello storico e nel contesto del verificatore', () => {
+  const mixed = 'Verifica dati 登录';
+  assert.equal(validDraft(mixed), false);
+  assert.equal(validDraft('Attività da verificare a Forlì.'), true);
+  assert.doesNotMatch(visibleNote(mixed), /登录/);
+  const messages = promptFor({id:'1',company:'Test',evidence:'',notes:[mixed],sources:[],step:4},'');
+  assert.doesNotMatch(messages[1].content, /登录/);
 });
