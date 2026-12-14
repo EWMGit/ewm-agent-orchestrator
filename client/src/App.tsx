@@ -263,7 +263,7 @@ export function App() {
           </div>
         )}
         {tab === 'control' && (
-          <ControlRoomPage
+          <ControlRoomPage commercial
             status={status}
             ollama={ollama}
             logs={logs}

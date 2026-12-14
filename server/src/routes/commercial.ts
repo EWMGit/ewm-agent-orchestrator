@@ -96,7 +96,20 @@ commercialRouter.get('/cases', async (_req, res) => {
   const { rows } = await db.query(`SELECT * FROM commercial_cases
     ORDER BY (step<5 OR weekly) DESC, updated DESC LIMIT 100`);
   const discovery=(await db.query('SELECT enabled,next_run,outcome FROM commercial_discovery WHERE id=1')).rows[0];
-  res.json({ discovery, cases: rows.map(row => ({ ...row, notes: row.notes.map(visibleNote) })), paused: (await db.query('SELECT paused FROM system_settings WHERE id=1')).rows[0].paused });
+  const stats=(await db.query(`SELECT
+    (count(*) FILTER(WHERE step=5))::int AS done,
+    (count(*) FILTER(WHERE step=5 AND discovered_lei IS NOT NULL))::int AS automatic,
+    (count(*) FILTER(WHERE step<5 AND attempts<3))::int AS pending,
+    (count(*) FILTER(WHERE step<5 AND attempts>=3))::int AS blocked
+    FROM commercial_cases`)).rows[0];
+  res.json({ stats, discovery, cases: rows.map(row => ({ ...row, notes: row.notes.map(visibleNote) })), paused: (await db.query('SELECT paused FROM system_settings WHERE id=1')).rows[0].paused });
+});
+
+commercialRouter.post('/cases/now', async (_req,res) => {
+  const result=await getPool().query(`UPDATE commercial_discovery SET next_run=now()
+    WHERE id=1 AND enabled AND next_run>now() AND NOT (SELECT paused FROM system_settings WHERE id=1)`);
+  if(!result.rowCount) return res.status(409).json({error:'Ricerca già prevista, disattivata o nodo in pausa.'});
+  res.json({ok:true});
 });
 
 commercialRouter.post('/cases/discovery', async (req,res) => {

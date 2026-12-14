@@ -1,3 +1,4 @@
+import { CommercialQueue } from './CommercialQueue';
 import { useEffect, useState } from 'react';
 import { Activity, Cpu, MemoryStick, Moon, Pause, Play, RefreshCw, Sun, Zap } from 'lucide-react';
 import { api } from '../api/client';
@@ -63,6 +64,7 @@ function ResourceMetric({
 }
 
 export function ControlRoomPage({
+  commercial = false,
   status,
   ollama,
   logs,
@@ -70,6 +72,7 @@ export function ControlRoomPage({
   onResume,
   onRefresh,
 }: {
+  commercial?: boolean;
   status: OrchestratorStatus | null;
   ollama: OllamaHealth | null;
   logs: LogEntry[];
@@ -120,6 +123,7 @@ export function ControlRoomPage({
   }
 
   async function loadRunsAndMissions() {
+    if (commercial) return;
     try {
       const [runsRes, missionsRes] = await Promise.all([api.getRuns(25), api.getMissions()]);
       setRuns(runsRes.runs);
@@ -136,7 +140,7 @@ export function ControlRoomPage({
     void loadRunsAndMissions();
     const timer = setInterval(() => void loadRunsAndMissions(), 12_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [commercial]);
 
   async function handleManualTrigger() {
     if (!selectedMissionId) return;
@@ -223,7 +227,7 @@ export function ControlRoomPage({
             percent={loadPct}
             meterLabel="Carico CPU rispetto al limite"
           />
-          <ResourceMetric
+          {!commercial && <ResourceMetric
             icon={Activity}
             tint="teal"
             label="Velocità"
@@ -232,7 +236,7 @@ export function ControlRoomPage({
             detail={bestSpeed > 0 ? `Ultimo run, il migliore recente è ${bestSpeed.toFixed(1)}` : 'Nessun run misurato'}
             percent={speedPct}
             meterLabel="Velocità dell’ultimo run rispetto al migliore recente"
-          />
+          />}
         </div>
 
         {/* Selettore rapido modello LLM in tempo reale */}
@@ -350,7 +354,7 @@ export function ControlRoomPage({
           </div>
         </Section>
 
-        <Section title="Avvio manuale" footer="Esegue subito un passo del ciclo sulla missione scelta, fuori dal loop automatico.">
+        {!commercial && <Section title="Avvio manuale" footer="Esegue subito un passo del ciclo sulla missione scelta, fuori dal loop automatico.">
           <div className="flex flex-wrap items-center gap-3 p-4">
             {missions.length > 0 ? (
               <>
@@ -382,8 +386,9 @@ export function ControlRoomPage({
               <p className="text-[14px] text-label-2">Crea una missione per poter avviare un passo manuale.</p>
             )}
           </div>
-        </Section>
+        </Section>}
       </div>
+      {commercial && <CommercialQueue />}
 
       {/* Log e storico */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
@@ -413,7 +418,7 @@ export function ControlRoomPage({
           </div>
         </Section>
 
-        <Section title="Ultimi run" className="xl:col-span-8">
+        {!commercial && <Section title="Ultimi run" className="xl:col-span-8">
           {runs.length === 0 ? (
             <EmptyState title="Nessun run">Lo storico si riempie appena il loop esegue il primo agente.</EmptyState>
           ) : (
@@ -464,7 +469,7 @@ export function ControlRoomPage({
               </table>
             </div>
           )}
-        </Section>
+        </Section>}
       </div>
     </div>
   );
