@@ -205,7 +205,12 @@ export function selectProducts(text: string, count = 3) {
         ),
       ];
       const hits = keys.filter((k) => query.includes(k));
-      return { product, score: hits.reduce((score, k) => score + Math.min(16, k.length), 0) };
+      const score = hits.reduce((sum, k) => sum + Math.min(16, k.length), 0);
+      // A generic buyer description should never displace a specific need.
+      return {
+        product,
+        score: product.id === 'EWM' && !query.includes(normalize(product.name)) ? Math.min(1, score) : score,
+      };
     })
     .filter((x) => x.score)
     .sort((a, b) => b.score - a.score)

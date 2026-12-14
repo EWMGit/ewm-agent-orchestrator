@@ -18,6 +18,8 @@ test('catalogo completo e fonti definite per ciascun ruolo', () => {
   }
 });
 const cases = [
+  ['Il gestore riceve troppe chiamate per ingombranti e reclami', 'AI TICKET TQRIF'],
+  ['Un comune ha già un gestionale tributi, cerca mastelli RFID e dati TARIP', 'RFID TRIBUTI TARIP'],
   ['I cittadini chiamano per sapere dove lo butto', 'APP'],
   ['Ci arrivano troppe chiamate al numero verde', 'AI'],
   ['Il comune vuole controllare il gestore', 'DEC'],
