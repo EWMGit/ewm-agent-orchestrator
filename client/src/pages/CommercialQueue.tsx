@@ -215,7 +215,7 @@ export function CommercialQueue() {
                   </Capsule>
                 </div>
                 <p className="text-[12px] text-label-2">
-                  A coda libera cerca aziende italiane attive nel settore ambientale (max 1 nuova pratica ogni 6 ore).
+                  A coda libera analizza altre gare e aziende. Se mancano novità, approfondisce le pratiche concluse.
                 </p>
                 {data.discovery.outcome && (
                   <p className="text-[12px] font-medium text-label">Ultimo esito: {data.discovery.outcome}</p>
