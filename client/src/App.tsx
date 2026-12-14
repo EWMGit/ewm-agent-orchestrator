@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Activity,
   Bot,
+  BriefcaseBusiness,
   Cpu,
   Download,
   FolderGit2,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { api, AUTH_EXPIRED_EVENT } from './api/client';
 import { AgentsPage } from './pages/AgentsPage';
+import { CommercialPage } from './pages/CommercialPage';
 import { ControlRoomPage } from './pages/ControlRoomPage';
 import { FindingsPage } from './pages/FindingsPage';
 import { LoginPage } from './pages/LoginPage';
@@ -26,7 +28,7 @@ import type { LogEntry, OllamaHealth, OrchestratorStatus, User } from './types';
 import { Banner, Brand, Button, Capsule, stateMeta } from './ui';
 import { useInstallPrompt } from './useInstallPrompt';
 
-type Tab = 'control' | 'orchestrator' | 'findings' | 'agents' | 'missions' | 'nodes' | 'security';
+type Tab = 'control' | 'orchestrator' | 'findings' | 'agents' | 'missions' | 'nodes' | 'commercial' | 'security';
 
 const navItems: Array<{ id: Tab; label: string; short: string; icon: typeof Activity; desktopOnly?: boolean }> = [
   { id: 'control', label: 'Control Room', short: 'Controllo', icon: Activity },
@@ -34,6 +36,7 @@ const navItems: Array<{ id: Tab; label: string; short: string; icon: typeof Acti
   { id: 'findings', label: 'Triage finding', short: 'Finding', icon: ShieldAlert },
   { id: 'agents', label: 'Subagenti', short: 'Agenti', icon: Bot },
   { id: 'missions', label: 'Missioni e limiti', short: 'Missioni', icon: FolderGit2 },
+  { id: 'commercial', label: 'Commerciale', short: 'Commerciale', icon: BriefcaseBusiness, desktopOnly: true },
   { id: 'nodes', label: 'Server & Sezioni', short: 'Server', icon: Server, desktopOnly: true },
   // Su mobile la barra in basso ha 5 posti: Sicurezza si apre dall'icona chiave in alto
   { id: 'security', label: 'Sicurezza', short: 'Sicurezza', icon: KeyRound, desktopOnly: true },
@@ -273,6 +276,7 @@ export function App() {
         {tab === 'findings' && <FindingsPage />}
         {tab === 'agents' && <AgentsPage />}
         {tab === 'missions' && <MissionsPage />}
+        {tab === 'commercial' && <CommercialPage />}
         {tab === 'nodes' && <NodesPage localStatus={status} />}
         {tab === 'security' && (
           <SecurityPage

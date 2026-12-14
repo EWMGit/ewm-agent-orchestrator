@@ -52,6 +52,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  commercialBrief: (instruction: string, evidence: string) => request<{ text: string }>('/api/commercial/brief', {
+    method: 'POST', body: JSON.stringify({ instruction, evidence }),
+  }),
+  commercialStatus: () => request<{ crm: boolean; research: boolean }>('/api/commercial/status'),
+  commercialCrmSearch: (query: string) => request<{ results: { title: string; company?: string; email?: string; status?: string }[] }>('/api/commercial/crm/search', {
+    method: 'POST', body: JSON.stringify({ query }),
+  }),
+  commercialResearch: (query: string) => request<{ results: { title: string; url: string; description?: string }[] }>('/api/commercial/research', {
+    method: 'POST', body: JSON.stringify({ query }),
+  }),
   // Auth
   me: () => request<{ user: User }>('/api/auth/me'),
   login: (email: string, password: string) =>

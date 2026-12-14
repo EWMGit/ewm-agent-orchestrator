@@ -96,7 +96,7 @@ export async function runMigrationsAndSeed(): Promise<void> {
 
   // Seed default EWM mission + 5 default agents if missions table is empty
   const missionCount = await db.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM missions');
-  if (Number(missionCount.rows[0]?.count ?? 0) === 0) {
+  if (cfg.SEED_DEFAULT_MISSION && Number(missionCount.rows[0]?.count ?? 0) === 0) {
     const missionRes = await db.query<{ id: string }>(
       `
       INSERT INTO missions (name, description, adapter_type, config_json, enabled)

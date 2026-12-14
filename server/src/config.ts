@@ -38,6 +38,9 @@ const envSchema = z.object({
     .optional()
     .transform((v) => v !== 'false'),
   GIT_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(30).max(86400).default(300),
+  ECO_CRM_READ_DATABASE_URL: z.string().default(''),
+  BRAVE_SEARCH_API_KEY: z.string().default(''),
+  SEED_DEFAULT_MISSION: z.string().default('true').transform(v => v !== 'false'),
   EXTERNAL_API_KEY: z.string().optional().default(''),
 });
 

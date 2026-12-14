@@ -40,8 +40,8 @@ services:
     # Hard cap kernel: 44 GB RAM max (dimensionato per Qwen 4 35B-A3B Q4_K_M ~36 GB + KV cache + llama-server)
     # Su 62 GB totali restano ~18 GB liberi per OS, Coolify, Supabase ed EWM (~5.5 GB usati).
     # Swap disabilitato per evitare degrado I/O su Postgres EWM
-    mem_limit: 44g
-    memswap_limit: 44g
+    mem_limit: ${OLLAMA_MEM_LIMIT:-44g}
+    memswap_limit: ${OLLAMA_MEM_LIMIT:-44g}
     # Max 4 core logici su 8 + priorita CPU bassa (256 vs default 1024 di EWM/Supabase)
     cpus: 4.0
     cpu_shares: 256
@@ -86,6 +86,9 @@ services:
       DEFAULT_MISSION_BRANCH: ${DEFAULT_MISSION_BRANCH:-demo}
       START_PAUSED: ${START_PAUSED:-true}
       GIT_POLL_INTERVAL_SECONDS: ${GIT_POLL_INTERVAL_SECONDS:-300}
+      SEED_DEFAULT_MISSION: ${SEED_DEFAULT_MISSION:-true}
+      ECO_CRM_READ_DATABASE_URL: ${ECO_CRM_READ_DATABASE_URL:-}
+      BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY:-}
       EXTERNAL_API_KEY: ${EXTERNAL_API_KEY:-}
     expose:
       - "3000"

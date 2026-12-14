@@ -1,3 +1,4 @@
+import { commercialRouter } from './routes/commercial.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +70,7 @@ async function bootstrap(): Promise<void> {
   app.use('/api/control', requireAuth, controlRouter);
   app.use('/api/orchestrator', requireAuth, orchestratorRouter);
   app.use('/api/missions', requireAuth, missionsRouter);
+  app.use('/api/commercial', requireAuth, commercialRouter);
   app.use('/api/nodes', requireAuth, nodesRouter);
   app.use('/api/agents', requireAuth, agentsRouter);
   app.use('/api/findings', requireAuth, findingsRouter);
