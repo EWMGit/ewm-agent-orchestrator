@@ -1,3 +1,4 @@
+import { summary, directive } from '../orchestrator/srr.js';
 import {
   products,
   edition,
@@ -19,6 +20,7 @@ import { ollamaClient } from '../llm/ollamaClient.js';
 export const office = Router();
 const id = z.string().uuid();
 const input = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('srr') }),
   z.object({
     action: z.literal('settings'),
     goal: z.string().trim().min(5).max(500),
@@ -109,6 +111,7 @@ office.get('/', async (_req, res) => {
     db.query('SELECT name,checked,next_run,result FROM sales_checks ORDER BY minutes'),
   ]);
   res.json({
+    srr: summary((await db.query('SELECT * FROM sales_srr WHERE id=1')).rows[0]),
     catalogue: { edition, products },
     checks: checks.rows,
     awards: awards.rows,
@@ -238,7 +241,11 @@ office.post('/', async (req, res) => {
       );
       if (!lock.rowCount) return conflict();
     }
-    if (p.action === 'settings') {
+    if (p.action === 'srr') {
+      if (!(await client.query('INSERT INTO sales_srr(id) VALUES(1) ON CONFLICT DO NOTHING')).rowCount)
+        return conflict();
+      detail = directive;
+    } else if (p.action === 'settings') {
       const result = await client.query(
         'UPDATE sales_office SET goal=$1,territory=$2,knowledge=$3,revision=revision+1,next_scan=now() WHERE revision=$4',
         [p.goal, p.territory, p.knowledge, p.revision],

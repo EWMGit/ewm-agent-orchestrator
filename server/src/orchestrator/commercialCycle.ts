@@ -1,3 +1,4 @@
+import { srrStep } from './srr.js';
 import { edition, lesson, selectProducts, cautious } from './products.js';
 import { scanAwards, news, offices } from './intelligence.js';
 import { officeCheck } from './checks.js';
@@ -206,6 +207,12 @@ export async function commercialStep(report: (role: string) => void, tools = ser
         !(await client.query('SELECT pg_try_advisory_xact_lock(758166) AS ok')).rows[0].ok
       )
         return false;
+      if (await srrStep(client, report, tools.infer)) {
+        await client.query('COMMIT');
+        committed = true;
+        return true;
+      }
+      if (await paused()) return false;
       if (
         tools === services &&
         ((await scanMarket(client, report)) ||

@@ -273,6 +273,28 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
         (await db.query("SELECT * FROM commercial_cases WHERE notice='3-2026' AND step=0")).rowCount,
         1,
       );
+      assert.equal(await post({ action: 'srr' }), 200);
+      assert.equal(await post({ action: 'srr' }), 409);
+      const { srrStep, summary } = await import('../orchestrator/srr.js');
+      const conn = await db.connect();
+      try {
+        const step = () =>
+          srrStep(
+            conn,
+            () => {},
+            async () => 'Controllare la nomina',
+            async () => 'Test',
+            async () => [],
+          );
+        for (let n = 0; n < 18; n++) assert.equal(await step(), true);
+        assert.equal(await step(), false);
+        const result = summary((await conn.query('SELECT * FROM sales_srr')).rows[0]);
+        assert.ok(result.finished);
+        assert.equal(result.done, 18);
+        assert.equal(result.markdown.match(/^## [0-9]+\./gm)?.length, 18);
+      } finally {
+        conn.release();
+      }
     } finally {
       server.close();
     }
