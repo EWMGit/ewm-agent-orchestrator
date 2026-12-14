@@ -1,3 +1,4 @@
+import { Debrief } from './Debrief';
 import { VoiceDraft } from './VoiceDraft';
 import { Results } from './Results';
 import { CrmProposal, type Seed } from './CrmProposal';
@@ -19,6 +20,7 @@ const sections = [
   'Incarichi e memoria',
   'Eco CRM',
   'Risultati e strategia',
+  'Dopo incontro',
 ];
 const stamp = (v: string) => new Date(v).toLocaleString('it-IT');
 type Briefing = {
@@ -215,6 +217,7 @@ export function Office() {
       {data && (
         <Section title={sections[tab]}>
           <div className="space-y-4 p-5 text-sm" key={tab}>
+            {tab === 13 && <Debrief voice={!!data.voice} prepare={crmDraft}/>}
             {tab === 12 && <Results act={act} busy={busy} />}
             {tab === 11 && (
               <>

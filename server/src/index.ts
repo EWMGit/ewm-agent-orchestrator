@@ -1,3 +1,4 @@
+import { debriefStatus } from './orchestrator/debrief.js';
 import { checkCrmRead } from './orchestrator/commercialSources.js';
 import { commercialRouter } from './routes/commercial.js';
 import fs from 'node:fs';
@@ -59,7 +60,7 @@ async function bootstrap(): Promise<void> {
             WHEN bool_or(step>0) THEN 'running'
             ELSE 'queued' END AS comparison FROM sales_replay`);
       res.json({ ok: true, ts: new Date().toISOString(), mcpVersion,
-        release:'commercial-20261215.1', comparison:status.rows[0].comparison });
+        release:'commercial-20261215.2', meetingCheck:cfg.SEED_DEFAULT_MISSION ? undefined : debriefStatus(), comparison:status.rows[0].comparison });
     } catch {
       res.status(503).json({ ok: false });
     }

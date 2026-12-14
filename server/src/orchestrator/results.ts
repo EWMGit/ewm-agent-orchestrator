@@ -142,6 +142,10 @@ export async function results(db: PoolClient, days: number) {
     FROM sales_replay GROUP BY sample ORDER BY sample DESC`)).rows;
   return {
     historicalReplay: comparison,
+    localModels: (await db.query(`SELECT model_used AS model, count(*)::int AS runs,
+      round(avg(tokens_per_sec)::numeric,2)::float AS tokens_per_second,
+      max(finished_at) AS last_seen FROM commercial_runs WHERE finished_at>now()-interval '7 days'
+      AND status='completed' AND output_tokens>0 GROUP BY model_used ORDER BY max(finished_at) DESC LIMIT 10`)).rows,
     days,
     at: new Date(),
     current: current ?? null,

@@ -1,3 +1,4 @@
+import { testDebriefOnce } from './debrief.js';
 import { replayStep } from './replay.js';
 import { outreachDraft } from './outreach.js';
 import { recall, teamStep } from './team.js';
@@ -246,6 +247,12 @@ export async function commercialStep(report: (role: string) => void, tools = ser
           (await officeCheck(client, report)) ||
           (await scanAwards(client, report)))
       ) {
+        await client.query('COMMIT');
+        committed = true;
+        return true;
+      }
+      if (tools === services && await testDebriefOnce()) {
+        report('Prova locale del resoconto su incontro simulato');
         await client.query('COMMIT');
         committed = true;
         return true;

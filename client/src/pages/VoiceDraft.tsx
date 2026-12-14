@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import { Button } from '../ui';
 
-export function VoiceDraft({ insert, disabled }: { insert: (text: string) => void; disabled: boolean }) {
+export function VoiceDraft({ insert, disabled, limit=800 }: { limit?: number; insert: (text: string) => void; disabled: boolean }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -42,10 +42,10 @@ export function VoiceDraft({ insert, disabled }: { insert: (text: string) => voi
     {text && <>
       <textarea aria-label="Controlla la trascrizione" className="field w-full" rows={6}
         value={text} onChange={e=>setText(e.target.value)}/>
-      <p>Controlla nomi, date e importi. {text.length}/800 caratteri per la chat.</p>
+      <p>Controlla nomi, date e importi. {text.length}/{limit} caratteri.</p>
       <div className="flex flex-wrap gap-2">
-        <Button disabled={disabled || text.length>800 || !text.trim()} onClick={()=>{insert(text);setText('');}}>
-          Usa nella chat
+        <Button disabled={disabled || text.length>limit || !text.trim()} onClick={()=>{insert(text);setText('');}}>
+          Usa trascrizione
         </Button>
         <Button variant="gray" onClick={()=>setText('')}>Scarta</Button>
       </div>

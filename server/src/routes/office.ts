@@ -1,3 +1,4 @@
+import {debriefInput,debrief} from '../orchestrator/debrief.js';
 import { voiceInput, transcript } from '../orchestrator/voice.js';
 import { briefing } from '../orchestrator/briefing.js';
 import { draftInput, invalidDraft } from '../orchestrator/crmDraft.js';
@@ -26,6 +27,7 @@ export const office = Router();
 const id = z.string().uuid();
 const input = z.discriminatedUnion('action', [
   voiceInput,
+  debriefInput,
   ...teamInputs,
   ...resultInputs,
   z.object({ action: z.literal('resultCases'), q: z.string().trim().max(180) }).strict(),
@@ -163,6 +165,13 @@ office.post('/', async (req, res) => {
     res
       .status(409)
       .json({ error: 'Stato cambiato, azione duplicata o pratica non idonea. Aggiorna la vista.' });
+  if (p.action === 'debrief') {
+    if (inChat) return res.status(429).json({error:'Richiesta già in corso. Riprova tra poco.'});
+    inChat=true;
+    try {return res.json(await debrief(p.text));}
+    catch {return res.status(422).json({error:'Nessun estratto verificabile o modello locale occupato. Riprova con frasi più brevi.'});}
+    finally {inChat=false;}
+  }
   if (p.action === 'transcribe') {
     if (!getConfig().COMMERCIAL_VOICE || req.user!.uid === 'hub-proxy') return res.sendStatus(403);
     try { return res.json({text: await transcript(p.data)}); }
