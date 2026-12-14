@@ -10,7 +10,7 @@ const querySchema = z.object({ query: z.string().trim().min(2).max(160) });
 
 commercialRouter.get('/status', (_req, res) => {
   const config = getConfig();
-  res.json({ crm: Boolean(config.ECO_CRM_READ_DATABASE_URL), research: Boolean(config.BRAVE_SEARCH_API_KEY) });
+  res.json({ crm: Boolean(config.ECO_CRM_READ_DATABASE_URL), research: true, webSearch: Boolean(config.BRAVE_SEARCH_API_KEY) });
 });
 
 commercialRouter.post('/crm/search', async (req, res) => {
@@ -43,7 +43,13 @@ commercialRouter.post('/research', async (req, res) => {
   const query = querySchema.safeParse(req.body);
   if (!query.success) return res.status(400).json({ error: 'Inserisci almeno due caratteri.' });
   const token = getConfig().BRAVE_SEARCH_API_KEY;
-  if (!token) return res.status(503).json({ error: 'Chiave del servizio di ricerca da configurare.' });
+  if (!token) {
+    try {
+      return res.json({ results: await searchGleif(query.data.query) });
+    } catch {
+      return res.status(502).json({ error: 'Registro GLEIF temporaneamente non disponibile.' });
+    }
+  }
   const url = new URL('https://api.search.brave.com/res/v1/web/search');
   url.search = new URLSearchParams({ q: query.data.query, country: 'IT', search_lang: 'it', count: '8' }).toString();
   try {
@@ -61,6 +67,32 @@ commercialRouter.post('/research', async (req, res) => {
     return res.status(502).json({ error: 'Ricerca web temporaneamente non disponibile.' });
   }
 });
+
+const leiRecords = z.object({ data: z.array(z.object({
+  id: z.string().regex(/^[A-Z0-9]{20}$/),
+  attributes: z.object({ entity: z.object({
+    legalName: z.object({ name: z.string() }),
+    legalAddress: z.object({ city: z.string().nullish(), country: z.string() }),
+    status: z.string().nullish(),
+  }) }),
+})) });
+
+async function searchGleif(query: string) {
+  const url = new URL('https://api.gleif.org/api/v1/lei-records');
+  url.search = new URLSearchParams({
+    'filter[entity.legalName]': query,
+    'filter[entity.legalAddress.country]': 'IT',
+    'page[size]': '8',
+  }).toString();
+  const response = await fetch(url, { signal: AbortSignal.timeout(10000), redirect: 'error' });
+  if (!response.ok) throw new Error('GLEIF request failed');
+  const records = leiRecords.parse(await response.json()).data;
+  return records.map(({ id, attributes: { entity } }) => ({
+    title: entity.legalName.name,
+    url: 'https://search.gleif.org/#/record/' + id,
+    description: [entity.legalAddress.city, entity.legalAddress.country, entity.status, 'LEI ' + id].filter(Boolean).join(' · '),
+  }));
+}
 
 const briefSchema = z.object({
   instruction: z.string().trim().min(5).max(1000),

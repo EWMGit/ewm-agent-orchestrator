@@ -50,6 +50,8 @@ limita i risultati a 20.
 
 `BRAVE_SEARCH_API_KEY` abilita la ricerca pubblica. Il servizio riceve
 la query immessa nella scheda Ricerca, mai il file o i risultati CRM.
+Senza chiave, la ricerca per ragione sociale usa il registro GLEIF
+e mostra solo le aziende italiane con codice LEI.
 L'anteprima Excel/CSV elabora il file nel browser. Su richiesta l'analisi
 invia all'Ollama locale i risultati scelti o le righe in anteprima.
 Il pilota genera proposte. Non contiene operazioni di modifica CRM,

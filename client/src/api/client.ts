@@ -55,7 +55,7 @@ export const api = {
   commercialBrief: (instruction: string, evidence: string) => request<{ text: string }>('/api/commercial/brief', {
     method: 'POST', body: JSON.stringify({ instruction, evidence }),
   }),
-  commercialStatus: () => request<{ crm: boolean; research: boolean }>('/api/commercial/status'),
+  commercialStatus: () => request<{ crm: boolean; research: boolean; webSearch: boolean }>('/api/commercial/status'),
   commercialCrmSearch: (query: string) => request<{ results: { title: string; company?: string; email?: string; status?: string }[] }>('/api/commercial/crm/search', {
     method: 'POST', body: JSON.stringify({ query }),
   }),

@@ -44,7 +44,7 @@ async function previewFile(file: File): Promise<Preview> {
 }
 
 export function CommercialPage() {
-  const [status, setStatus] = useState<{ crm: boolean; research: boolean }>();
+  const [status, setStatus] = useState<{ crm: boolean; research: boolean; webSearch: boolean }>();
   const [mode, setMode] = useState<'crm' | 'research'>('crm');
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<{ title: string; url?: string; description?: string }[]>([]);
@@ -119,18 +119,18 @@ export function CommercialPage() {
               setSearchError('');
             }}>
               <option value="crm">Eco CRM</option>
-              <option value="research">Web pubblico</option>
+              <option value="research">{status?.webSearch ? 'Web pubblico' : 'Registro aziende GLEIF'}</option>
             </select>
           </label>
           <label className="grid flex-1 gap-1">
-            {mode === 'crm' ? 'Nome, azienda o email' : 'Azienda o settore'}
+            {mode === 'crm' ? 'Nome, azienda o email' : status?.webSearch ? 'Azienda o settore' : 'Ragione sociale'}
             <input className="rounded-lg border p-2" required minLength={2} maxLength={160} value={query} onChange={event => setQuery(event.target.value)} />
           </label>
           <Button type="submit" variant="filled" disabled={searching || !status?.[mode]}>
             {searching ? 'Ricerca in corso…' : 'Cerca'}
           </Button>
         </form>
-        {mode === 'research' && <p className="text-label-2">Usa solo informazioni pubbliche. Il testo cercato viene inviato al servizio di ricerca.</p>}
+        {mode === 'research' && <p className="text-label-2">{status?.webSearch ? 'Usa solo informazioni pubbliche. La query viene inviata a Brave.' : 'La ragione sociale viene cercata nel registro pubblico GLEIF. Sono presenti solo aziende con codice LEI.'}</p>}
         {status && !status[mode] && <p role="status">Collegamento da configurare per questa fonte.</p>}
         {searchError && <p role="alert">{searchError}</p>}
         {searched && search.length === 0 && <p role="status">Nessun risultato.</p>}
