@@ -1,4 +1,3 @@
-import { CommercialQueue } from './CommercialQueue';
 import { useEffect, useState } from 'react';
 import { Activity, Cpu, MemoryStick, Moon, Pause, Play, RefreshCw, Sun, Zap } from 'lucide-react';
 import { api } from '../api/client';
@@ -123,13 +122,15 @@ export function ControlRoomPage({
   }
 
   async function loadRunsAndMissions() {
-    if (commercial) return;
     try {
-      const [runsRes, missionsRes] = await Promise.all([api.getRuns(25), api.getMissions()]);
+      const runsRes = await api.getRuns(25);
       setRuns(runsRes.runs);
-      setMissions(missionsRes.missions);
-      if (!selectedMissionId && missionsRes.missions[0]) {
-        setSelectedMissionId(missionsRes.missions[0].id);
+      if (!commercial) {
+        const missionsRes = await api.getMissions();
+        setMissions(missionsRes.missions);
+        if (!selectedMissionId && missionsRes.missions[0]) {
+          setSelectedMissionId(missionsRes.missions[0].id);
+        }
       }
     } catch {
       // handled gracefully
@@ -227,7 +228,7 @@ export function ControlRoomPage({
             percent={loadPct}
             meterLabel="Carico CPU rispetto al limite"
           />
-          {!commercial && <ResourceMetric
+          <ResourceMetric
             icon={Activity}
             tint="teal"
             label="Velocità"
@@ -236,7 +237,7 @@ export function ControlRoomPage({
             detail={bestSpeed > 0 ? `Ultimo run, il migliore recente è ${bestSpeed.toFixed(1)}` : 'Nessun run misurato'}
             percent={speedPct}
             meterLabel="Velocità dell’ultimo run rispetto al migliore recente"
-          />}
+          />
         </div>
 
         {/* Selettore rapido modello LLM in tempo reale */}
@@ -388,7 +389,6 @@ export function ControlRoomPage({
           </div>
         </Section>}
       </div>
-      {commercial && <CommercialQueue />}
 
       {/* Log e storico */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
@@ -418,7 +418,7 @@ export function ControlRoomPage({
           </div>
         </Section>
 
-        {!commercial && <Section title="Ultimi run" className="xl:col-span-8">
+        <Section title="Ultimi run" className="xl:col-span-8">
           {runs.length === 0 ? (
             <EmptyState title="Nessun run">Lo storico si riempie appena il loop esegue il primo agente.</EmptyState>
           ) : (
@@ -469,7 +469,7 @@ export function ControlRoomPage({
               </table>
             </div>
           )}
-        </Section>}
+        </Section>
       </div>
     </div>
   );
