@@ -28,6 +28,7 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
       null,
     );
     await runMigrationsAndSeed();
+    await db.query('DELETE FROM sales_awards');
     await db.query("INSERT INTO commercial_cases(company,weekly) VALUES ('Test',true)");
     await assert.rejects(db.query("INSERT INTO commercial_cases(company) VALUES ('TEST')"), {
       code: '23505',
@@ -185,6 +186,44 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
       ).rows.map((r) => r.notice),
       ['3-2026', '4-2026'],
     );
+    const { parseAwards, scanAwards, queueAward } = await import('../orchestrator/intelligence.js');
+    const award = {
+      'publication-number': '101-2026',
+      'buyer-name': { ita: ['Ente'] },
+      'title-proc': { ita: 'Servizi CIG: BE1234567A' },
+      'winner-name': { ita: ['Operatore Uno'] },
+      'winner-email': ['ufficio@example.org'],
+      'publication-date': new Date().toISOString(),
+    };
+    const result = parseAwards([award]);
+    assert.deepEqual(result[0].cigs, ['BE1234567A']);
+    assert.equal(parseAwards([{ ...award, 'winner-name': { ita: ['Uno', 'Due'] } }])[0].contacts, null);
+    assert.deepEqual(parseAwards([{ ...award, 'winner-name': undefined }]), []);
+    const check = await db.connect();
+    try {
+      assert.equal(
+        await scanAwards(
+          check,
+          () => {},
+          async () => result,
+        ),
+        true,
+      );
+      assert.equal(
+        await scanAwards(
+          check,
+          () => {},
+          async () => result,
+        ),
+        false,
+      );
+      assert.equal(await queueAward(check, '101-2026', 'Altra società'), false);
+      assert.equal(await queueAward(check), true);
+      assert.equal(await queueAward(check), false);
+      assert.equal(await queueAward(check, '101-2026', 'Operatore Uno'), false);
+    } finally {
+      check.release();
+    }
     const express = (await import('express')).default;
     const { office } = await import('../routes/office.js');
     const app = express();

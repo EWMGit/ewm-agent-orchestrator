@@ -1,3 +1,4 @@
+import { scanAwards, news, offices } from './intelligence.js';
 import { officeCheck } from './checks.js';
 import { scanMarket, noticePdf, webSources } from './market.js';
 import { assess } from './review.js';
@@ -15,7 +16,7 @@ export const roles = [
   ],
   [
     'Ricerca aziende e opportunità',
-    'Distingui corrispondenze GLEIF da omonimi. Indica cosa manca per qualificare il gestore.',
+    'Le notizie sono indizi, mai prove. Distingui aggiudicatari da gestori in servizio e corrispondenze GLEIF da omonimi. Indica cosa manca per qualificare il gestore.',
   ],
   [
     'Analisi gare e capitolati',
@@ -33,6 +34,7 @@ export const roles = [
 type Source = { title: string; url: string; description: string };
 type Case = {
   notice?: string;
+  award?: string;
   context?: any;
   feedback?: string;
   corrections?: number;
@@ -188,7 +190,12 @@ export async function commercialStep(report: (role: string) => void, tools = ser
         !(await client.query('SELECT pg_try_advisory_xact_lock(758166) AS ok')).rows[0].ok
       )
         return false;
-      if (tools === services && ((await scanMarket(client, report)) || (await officeCheck(client, report)))) {
+      if (
+        tools === services &&
+        ((await scanMarket(client, report)) ||
+          (await officeCheck(client, report)) ||
+          (await scanAwards(client, report)))
+      ) {
         await client.query('COMMIT');
         committed = true;
         return true;
@@ -215,13 +222,14 @@ export async function commercialStep(report: (role: string) => void, tools = ser
       if (item.step === 5) {
         await client.query('UPDATE commercial_cases SET weekly=false WHERE id=$1', [item.id]);
         await client.query(
-          `INSERT INTO commercial_cases(company,evidence,weekly,notice,sources,feedback) VALUES ($1,$2,true,$3,$4,$5)`,
+          `INSERT INTO commercial_cases(company,evidence,weekly,notice,sources,feedback,award) VALUES ($1,$2,true,$3,$4,$5,$6)`,
           [
             item.company,
             item.evidence,
             item.notice,
-            JSON.stringify(item.notice ? item.sources.slice(0, 1) : []),
+            JSON.stringify(item.notice || item.award ? item.sources.slice(0, 1) : []),
             item.feedback,
+            item.award,
           ],
         );
       } else {
@@ -248,11 +256,43 @@ export async function commercialStep(report: (role: string) => void, tools = ser
           if (item.step === 1) {
             if (!item.sources.some((s) => s.url.startsWith('https://search.gleif.org/'))) {
               const matches = await tools.search(item.company).catch((e) => {
-                if (!item.notice) throw e;
+                if (!item.notice && !item.award) throw e;
                 item.context.gleif = 'Registro non disponibile';
                 return [];
               });
               item.sources.push(...matches.slice(0, 5));
+            }
+            if (
+              tools === services &&
+              (item.award ||
+                item.notice ||
+                item.sources.some(
+                  (x) =>
+                    x.url.startsWith('https://search.gleif.org/') &&
+                    x.title.toLowerCase() === item.company.toLowerCase(),
+                ))
+            ) {
+              const articles = await news(item.company).catch(() => {
+                item.context.news = 'Notizie non disponibili';
+                return [];
+              });
+              item.sources.push(...articles.slice(0, 2));
+              if (item.notice) {
+                const units = await offices(item.company).catch(() => {
+                  item.context.ipa = 'Indice PA non disponibile';
+                  return [];
+                });
+                item.sources.push(
+                  ...units
+                    .filter((x: any) => x.name.toLowerCase() === item.company.toLowerCase())
+                    .slice(0, 2)
+                    .map((x: any) => ({
+                      title: x.name,
+                      url: x.url,
+                      description: 'Ufficio pubblico IPA · ' + x.office,
+                    })),
+                );
+              }
             }
             if (tools === services && getConfig().BRAVE_SEARCH_API_KEY) {
               const web = await webSources(item.company).catch(() => {

@@ -100,7 +100,7 @@ commercialRouter.get('/cases', async (_req, res) => {
   const discovery=(await db.query('SELECT enabled,next_run,outcome FROM commercial_discovery WHERE id=1')).rows[0];
   const stats=(await db.query(`SELECT
     (count(*) FILTER(WHERE step=5))::int AS done,
-    (count(*) FILTER(WHERE step=5 AND (discovered_lei IS NOT NULL OR notice IS NOT NULL)))::int AS automatic,
+    (count(*) FILTER(WHERE step=5 AND (discovered_lei IS NOT NULL OR award IS NOT NULL OR notice IS NOT NULL)))::int AS automatic,
     (count(*) FILTER(WHERE step<5 AND attempts<3))::int AS pending,
     (count(*) FILTER(WHERE step<5 AND attempts>=3))::int AS blocked
     FROM commercial_cases`)).rows[0];

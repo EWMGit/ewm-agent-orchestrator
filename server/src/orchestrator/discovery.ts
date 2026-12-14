@@ -1,3 +1,4 @@
+import { queueAward } from './intelligence.js';
 import type { PoolClient } from 'pg';
 import { queueNotice } from './market.js';
 import { searchGleif } from './commercialSources.js';
@@ -41,6 +42,10 @@ export async function discover(db: PoolClient, search: typeof searchGleif, repor
     await db.query("INSERT INTO sales_events(actor,action,detail) VALUES ('Ricerca','Gara in coda',$1)", [
       notice.code + ' · ' + notice.buyer,
     ]);
+    return true;
+  }
+  if (await queueAward(db)) {
+    report('Ricerca proattiva · aggiudicatario');
     return true;
   }
   if (!state.ready) return false;

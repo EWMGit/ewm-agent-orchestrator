@@ -3,6 +3,7 @@ export function assess(
   c: {
     company: string;
     notice?: string;
+    award?: string;
     evidence: string;
     sources: { url: string; title: string }[];
     notes: string[];
@@ -18,7 +19,16 @@ export function assess(
     c.notice && c.sources.some((s) => s.url === 'https://ted.europa.eu/it/notice/' + c.notice + '/html'),
   );
   const current = tender && deadline && deadline > now.toISOString().slice(0, 10);
-  if (!exact && !tender) issues.push('Identità da verificare su una fonte univoca');
+  const awarded =
+    c.award &&
+    c.sources.some(
+      (s) =>
+        s.title === c.company &&
+        (s.url === 'https://ted.europa.eu/it/notice/' + c.award + '/html' ||
+          (c.award?.startsWith('ANAC-') &&
+            s.url.startsWith('https://pubblicitalegale.anticorruzione.it/bandi/'))),
+    );
+  if (!exact && !tender && !awarded) issues.push('Identità da verificare su una fonte univoca');
   if (c.notice && !current) issues.push('Termine assente, raggiunto o trascorso');
   if (/sospes|revocat|rettific|annullat|simulat|prova interna/i.test(c.evidence))
     issues.push('Controllare sospensioni, rettifiche o dati simulati');
@@ -34,7 +44,7 @@ export function assess(
     c.evidence,
   );
   const score =
-    (exact || tender ? 20 : 0) +
+    (exact || tender || awarded ? 20 : 0) +
     (current ? 25 : 0) +
     (fit ? 25 : 0) +
     (c.sources.length > 1 ? 10 : 0) +

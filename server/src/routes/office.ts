@@ -1,3 +1,4 @@
+import { offices, news, queueAward } from '../orchestrator/intelligence.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
@@ -17,6 +18,16 @@ const input = z.discriminatedUnion('action', [
     knowledge: z.string().max(1200),
     revision: z.number().int(),
   }),
+  z.object({
+    action: z.literal('intel'),
+    query: z
+      .string()
+      .trim()
+      .min(3)
+      .max(130)
+      .regex(/^[^@\r\n]+$/),
+  }),
+  z.object({ action: z.literal('award'), code: z.string().max(40), company: z.string().min(2).max(180) }),
   z.object({ action: z.literal('scan') }),
   z.object({ action: z.literal('notice'), code: z.string().regex(/^\d{1,8}-\d{4}$/) }),
   z.object({ action: z.literal('followups') }),
@@ -68,7 +79,7 @@ office.use((req, res, next) => {
 });
 office.get('/', async (_req, res) => {
   const db = getPool();
-  const [settings, notices, cases, actions, events, messages, report, checks] = await Promise.all([
+  const [settings, notices, cases, actions, events, messages, report, awards, checks] = await Promise.all([
     db.query('SELECT * FROM sales_office'),
     db.query(
       'SELECT code,buyer,title,published::text,deadline::text,link,queued,deadline>current_date AS upcoming FROM sales_notices ORDER BY published DESC LIMIT 100',
@@ -84,10 +95,14 @@ office.get('/', async (_req, res) => {
     db.query(
       `SELECT count(*)::int AS total,count(*) filter(where step=5)::int AS done,count(*) filter(where decision='blocked' OR attempts>=3)::int AS blocked,count(*) filter(where notice IS NOT NULL)::int AS tenders FROM commercial_cases WHERE created>=now()-interval '7 days'`,
     ),
+    db.query(
+      `SELECT a.code,a.title,a.published::text,a.winners,a.contacts,a.cigs,a.buyer,a.anac_link,ARRAY(SELECT c.company FROM commercial_cases c WHERE c.award=a.code) AS queued FROM sales_awards a WHERE published>=current_date-90 ORDER BY published DESC,code LIMIT 450`,
+    ),
     db.query('SELECT name,checked,next_run,result FROM sales_checks ORDER BY minutes'),
   ]);
   res.json({
     checks: checks.rows,
+    awards: awards.rows,
     settings: settings.rows[0],
     notices: notices.rows,
     cases: cases.rows,
@@ -114,6 +129,13 @@ office.post('/', async (req, res) => {
     res
       .status(409)
       .json({ error: 'Stato cambiato, azione duplicata o pratica non idonea. Aggiorna la vista.' });
+  if (p.action === 'intel') {
+    const [units, articles] = await Promise.all([
+      offices(p.query).catch(() => null),
+      news(p.query).catch(() => null),
+    ]);
+    return res.json({ units, articles });
+  }
   if (p.action === 'pdf') {
     try {
       return res.json({ text: await pdfText(Buffer.from(p.data, 'base64')) });
@@ -205,11 +227,14 @@ office.post('/', async (req, res) => {
       detail = p.goal;
     } else if (p.action === 'scan') {
       const r = await client.query(
-        'UPDATE sales_office SET next_scan=now() WHERE (SELECT enabled FROM commercial_discovery) AND NOT (SELECT paused FROM system_settings WHERE id=1)',
+        'UPDATE sales_office SET next_scan=now(),awards_due=now() WHERE (SELECT enabled FROM commercial_discovery) AND NOT (SELECT paused FROM system_settings WHERE id=1)',
       );
       if (!r.rowCount)
         return res.status(409).json({ error: 'Attiva la ricerca autonoma e riprendi il nodo.' });
       detail = 'Scansione TED richiesta';
+    } else if (p.action === 'award') {
+      if (!(await queueAward(client, p.code, p.company))) return conflict();
+      detail = p.company + ' in coda · ' + p.code;
     } else if (p.action === 'notice') {
       const n = (await client.query('SELECT * FROM sales_notices WHERE code=$1', [p.code])).rows[0];
       if (!n || !(await queueNotice(client, n))) return conflict();
@@ -223,7 +248,7 @@ office.post('/', async (req, res) => {
     } else if (p.action === 'review') {
       caseId = p.id;
       const r = await client.query(
-        `UPDATE commercial_cases SET decision=$2,feedback=$3,weekly=($2='monitor'),due=now()+interval '7 days',updated=now() WHERE id=$1 AND step=5 AND decision NOT IN ('archive','rework') RETURNING company,evidence,notice,sources`,
+        `UPDATE commercial_cases SET decision=$2,feedback=$3,weekly=($2='monitor'),due=now()+interval '7 days',updated=now() WHERE id=$1 AND step=5 AND decision NOT IN ('archive','rework') RETURNING company,evidence,notice,sources,award`,
         [p.id, p.decision, p.reason],
       );
       if (!r.rowCount) return conflict();
@@ -233,13 +258,14 @@ office.post('/', async (req, res) => {
       );
       if (p.decision === 'rework') {
         const next = await client.query(
-          'INSERT INTO commercial_cases(company,evidence,feedback,priority,notice,sources) VALUES ($1,$2,$3,3,$4,$5) ON CONFLICT DO NOTHING',
+          'INSERT INTO commercial_cases(company,evidence,feedback,priority,notice,sources,award) VALUES ($1,$2,$3,3,$4,$5,$6) ON CONFLICT DO NOTHING',
           [
             r.rows[0].company,
             r.rows[0].evidence,
             p.reason,
             r.rows[0].notice,
-            JSON.stringify(r.rows[0].notice ? r.rows[0].sources.slice(0, 1) : []),
+            JSON.stringify(r.rows[0].notice || r.rows[0].award ? r.rows[0].sources.slice(0, 1) : []),
+            r.rows[0].award,
           ],
         );
         if (!next.rowCount) return conflict();
