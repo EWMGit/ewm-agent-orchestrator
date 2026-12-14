@@ -74,7 +74,7 @@ services:
       OLLAMA_BASE_URL: http://ollama:11434
       COMMERCIAL_VOICE: ${COMMERCIAL_VOICE:-true}
       COMMERCIAL_CONTEXT: ${COMMERCIAL_CONTEXT:-4096}
-      COMMERCIAL_EMBED_MODEL: ${COMMERCIAL_EMBED_MODEL:-}
+      COMMERCIAL_EMBED_MODEL: ${COMMERCIAL_EMBED_MODEL:-ewm-e5-local}
       COMMERCIAL_REVIEW_MODEL: ${COMMERCIAL_REVIEW_MODEL:-}
       DEFAULT_MODEL: ${DEFAULT_MODEL:-gemma4:26b}
       SESSION_SECRET: ${SESSION_SECRET}
@@ -115,6 +115,25 @@ services:
       - orchestrator_internal
       - commercial_ingress
       - speech_private
+      - memory_private
+
+  semantics:
+    build:
+      context: ./semantics
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 1.0
+    cpu_shares: 128
+    pids_limit: 48
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    networks:
+      - memory_private
 
   voice:
     build:
@@ -154,6 +173,8 @@ volumes:
   orchestrator_workspaces:
 
 networks:
+  memory_private:
+    internal: true
   speech_private:
     internal: true
   orchestrator_internal:

@@ -15,7 +15,8 @@ export function cosine(a: number[], b: number[]) {
 function localEmbed(model: string): Embed {
   return async input => {
     if (!/^[a-z0-9._:/-]+$/i.test(model) || /cloud/i.test(model)) throw Error('Modello non locale');
-    const response = await fetch('http://ollama:11434/api/embed', {
+    const endpoint = model==='ewm-e5-local' ? 'http://semantics:8080/api/embed' : 'http://ollama:11434/api/embed';
+    const response = await fetch(endpoint, {
       method:'POST', headers:{'Content-Type':'application/json'}, redirect:'error',
       signal:AbortSignal.timeout(8000), body: JSON.stringify({ model,input,truncate:false }),
     });
@@ -56,7 +57,27 @@ export async function recall(db: Pool | PoolClient, name: string, role: number, 
        (scope IN ('azienda','strategia') OR (scope='ruolo' AND role=$2)
          OR (scope='cliente' AND lower(company)=lower(trim($1)) AND company<>''))
      ) SELECT * FROM (SELECT *,row_number() OVER(PARTITION BY scope ORDER BY lexical DESC,created DESC,id) AS pos
-       FROM eligible) ranked WHERE pos<=6 ORDER BY pos,scope`,[name,role,query]);
+       FROM eligible) ranked WHERE pos<=16 ORDER BY pos,scope`,[name,role,query]);
   const model=getConfig().COMMERCIAL_EMBED_MODEL;
-  return rankNotes(rows,query,model ? localEmbed(model) : undefined);
+  const enabled=model && (model!=='ewm-e5-local' || memoryCheck()==='passed');
+  return rankNotes(rows,query,enabled ? localEmbed(model) : undefined);
+}
+
+let memoryStatus: 'disabled'|'waiting'|'passed'|'fallback'='disabled';
+export const memoryCheck=()=>memoryStatus;
+export function checkSemanticMemory(){
+  if(getConfig().COMMERCIAL_EMBED_MODEL!=='ewm-e5-local')return;
+  memoryStatus='waiting';
+  const inspect=async()=>{
+    try {
+      const [query,other,match]=await localEmbed('ewm-e5-local')([
+        'Quando richiamare il cliente per l’offerta?',
+        'La manutenzione del camion è conclusa.',
+        'Contattare il responsabile venerdì per discutere il preventivo.',
+      ]);
+      memoryStatus=cosine(query,match)>cosine(query,other)?'passed':'fallback';
+    }catch{memoryStatus='fallback';}
+  };
+  void inspect();
+  setInterval(inspect,60000).unref();
 }

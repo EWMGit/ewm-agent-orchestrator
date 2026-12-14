@@ -1,3 +1,4 @@
+import { VoiceRecorder } from './VoiceRecorder';
 import { useState } from 'react';
 import { api } from '../api/client';
 import { Button } from '../ui';
@@ -6,7 +7,7 @@ export function VoiceDraft({ insert, disabled, limit=800 }: { limit?: number; in
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  async function load(file: File) {
+  async function load(file: Blob) {
     setError('');
     if (!file.size || file.size > 1350000) {
       setError('Scegli un audio fino a 1,35 MB.');
@@ -27,16 +28,11 @@ export function VoiceDraft({ insert, disabled, limit=800 }: { limit?: number; in
     } finally { setBusy(false); }
   }
   return <div className="space-y-2 rounded-xl bg-[var(--fill)] p-3">
-    <label className="grid gap-2">
+    <div className="grid gap-2">
       <strong>Vocale in italiano · massimo 2 minuti e 1,35 MB</strong>
       <span>Elaborazione su ewm-server-02. Nessun aggiornamento automatico del CRM.</span>
-      <input type="file" accept="audio/*,.opus,.ogg,.m4a,.webm" disabled={disabled || busy || !!text}
-        onChange={event => {
-          const file = event.target.files?.[0];
-          event.target.value = '';
-          if (file) void load(file);
-        }}/>
-    </label>
+      {!text && <VoiceRecorder disabled={disabled||busy} submit={load}/>}
+    </div>
     {busy && <p role="status">Trascrizione in corso…</p>}
     {error && <p role="alert">{error}</p>}
     {text && <>

@@ -1,3 +1,4 @@
+import {memoryCheck,checkSemanticMemory} from './orchestrator/localMemory.js';
 import {voiceCheck,monitorVoice} from './orchestrator/voice.js';
 import {startCapacityChecks} from './orchestrator/capacity.js';
 import { debriefStatus } from './orchestrator/debrief.js';
@@ -62,7 +63,7 @@ async function bootstrap(): Promise<void> {
             WHEN bool_or(step>0) THEN 'running'
             ELSE 'queued' END AS comparison FROM sales_replay`);
       res.json({ ok: true, ts: new Date().toISOString(), mcpVersion,
-        release:'commercial-20261215.4', audioCheck:cfg.COMMERCIAL_VOICE ? voiceCheck() : 'disabled', meetingCheck:cfg.SEED_DEFAULT_MISSION ? undefined : debriefStatus(), comparison:status.rows[0].comparison });
+        release:'commercial-20261215.5', memoryCheck:memoryCheck(), audioCheck:cfg.COMMERCIAL_VOICE ? voiceCheck() : 'disabled', meetingCheck:cfg.SEED_DEFAULT_MISSION ? undefined : debriefStatus(), comparison:status.rows[0].comparison });
     } catch {
       res.status(503).json({ ok: false });
     }
@@ -117,6 +118,7 @@ async function bootstrap(): Promise<void> {
   // 3. Avvia il loop H24 dell'Orchestrator
   if (!cfg.SEED_DEFAULT_MISSION) {
     startCapacityChecks();
+    checkSemanticMemory();
     if(cfg.COMMERCIAL_VOICE) monitorVoice();
     void checkCrmRead().then(async ready => {
       if (ready && process.env.EWM_START_DISCOVERY === 'true') {
