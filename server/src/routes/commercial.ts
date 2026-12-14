@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { readContacts, searchGleif } from '../orchestrator/commercialSources.js';
+import { crmConfigured, readContacts, searchGleif } from '../orchestrator/commercialSources.js';
 import { getPool } from '../db/pool.js';
 import { commercialBusy, visibleNote } from '../orchestrator/commercialCycle.js';
 import { z } from 'zod';
@@ -11,14 +11,13 @@ const querySchema = z.object({ query: z.string().trim().min(2).max(160) });
 
 commercialRouter.get('/status', (_req, res) => {
   const config = getConfig();
-  res.json({ cycle: !config.SEED_DEFAULT_MISSION, crm: Boolean(config.ECO_CRM_READ_DATABASE_URL), research: true, webSearch: Boolean(config.BRAVE_SEARCH_API_KEY) });
+  res.json({ cycle: !config.SEED_DEFAULT_MISSION, crm: crmConfigured(), research: true, webSearch: Boolean(config.BRAVE_SEARCH_API_KEY) });
 });
 
 commercialRouter.post('/crm/search', async (req, res) => {
   const query = querySchema.safeParse(req.body);
   if (!query.success) return res.status(400).json({ error: 'Inserisci almeno due caratteri.' });
-  const connectionString = getConfig().ECO_CRM_READ_DATABASE_URL;
-  if (!connectionString) return res.status(503).json({ error: 'Credenziale di sola lettura Eco CRM da configurare.' });
+  if (!crmConfigured()) return res.status(503).json({ error: 'Credenziale di sola lettura Eco CRM da configurare.' });
   try {
     const rows = await readContacts(query.data.query);
     return res.json({ results: rows });
@@ -103,7 +102,7 @@ commercialRouter.get('/cases', async (_req, res) => {
 commercialRouter.post('/cases/discovery', async (req,res) => {
   const data=z.object({enabled:z.boolean()}).strict().safeParse(req.body);
   if(!data.success) return res.sendStatus(400);
-  await getPool().query('UPDATE commercial_discovery SET enabled=$1 WHERE id=1',[data.data.enabled]);
+  await getPool().query('UPDATE commercial_discovery SET enabled=$1,initialized=true WHERE id=1',[data.data.enabled]);
   res.json({ok:true});
 });
 

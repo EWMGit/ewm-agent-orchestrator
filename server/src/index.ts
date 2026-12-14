@@ -1,3 +1,4 @@
+import { checkCrmRead } from './orchestrator/commercialSources.js';
 import { commercialRouter } from './routes/commercial.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -104,6 +105,13 @@ async function bootstrap(): Promise<void> {
   });
 
   // 3. Avvia il loop H24 dell'Orchestrator
+  if (!cfg.SEED_DEFAULT_MISSION) {
+    void checkCrmRead().then(async ready => {
+      if (ready && process.env.EWM_START_DISCOVERY === 'true') {
+        await getPool().query('UPDATE commercial_discovery SET enabled=true,initialized=true WHERE id=1 AND NOT initialized');
+      }
+    }).catch(() => console.warn('[commercial] Verifica Eco CRM non riuscita.'));
+  }
   await orchestratorEngine.start();
 
   const shutdown = async (signal: string) => {

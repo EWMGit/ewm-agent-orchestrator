@@ -16,7 +16,12 @@ La ricerca usa `ECO_CRM_READ_DATABASE_URL` con TLS e un login dedicato
 che può leggere la vista qui sotto. Il login deve avere solo la visibilità
 approvata per i contatti, senza appartenenza a ruoli privilegiati e senza
 accesso alla tabella di origine. Imposta la password del login tramite il
-gestore del database e conserva l'URL solo nelle variabili di Coolify.
+gestore del database. Su ewm-server-02 la variabile URL resta vuota. La cartella
+privata /home/ewmadmin/.ewm-commercial viene montata in sola lettura in
+/run/ewm-crm. Contiene pool.json con host, user e database, read-password
+con la password e root.crt con la CA Supabase. Non includere questi file nel repository.
+Il primo controllo riuscito con EWM_START_DISCOVERY=true attiva la ricerca autonoma
+una sola volta. Le scelte successive dal pannello persistono ai riavvii.
 
 Da applicare e verificare sul database Eco CRM con il suo amministratore:
 

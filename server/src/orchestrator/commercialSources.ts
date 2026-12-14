@@ -1,17 +1,61 @@
+import fs from 'node:fs';
 import pg from 'pg';
 import { z } from 'zod';
 import { getConfig } from '../config.js';
 let crm: pg.Pool | undefined;
-export async function readContacts(term: string) {
+const directory = '/run/ewm-crm';
+export function crmConfigured() {
+  return (
+    Boolean(getConfig().ECO_CRM_READ_DATABASE_URL) ||
+    ['pool.json', 'read-password', 'root.crt'].every((name) => fs.existsSync(directory + '/' + name))
+  );
+}
+
+function crmPool() {
+  if (crm) return crm;
   const connectionString = getConfig().ECO_CRM_READ_DATABASE_URL;
-  if (!connectionString) return null;
-  if (!crm) {
-    crm = new pg.Pool({ connectionString, max: 2, connectionTimeoutMillis: 5000, statement_timeout: 5000 });
-    crm.on('error', handleCrmPoolError);
-  }
+  const config: pg.PoolConfig = connectionString
+    ? { connectionString }
+    : {
+        ...z
+          .object({
+            host: z.string().regex(/^aws-\d+-eu-central-1\.pooler\.supabase\.com$/),
+            user: z.string().regex(/^ewm_commercial_pilot\.[a-z0-9]+$/),
+            database: z.literal('postgres'),
+          })
+          .strict()
+          .parse(JSON.parse(fs.readFileSync(directory + '/pool.json', 'utf8'))),
+        password: fs.readFileSync(directory + '/read-password', 'utf8').trim(),
+        ssl: { ca: fs.readFileSync(directory + '/root.crt', 'utf8'), rejectUnauthorized: true },
+      };
+  crm = new pg.Pool({
+    ...config,
+    application_name: 'ewm-commercial-read',
+    max: 2,
+    idleTimeoutMillis: 60000,
+    connectionTimeoutMillis: 8000,
+    statement_timeout: 5000,
+  });
+  crm.on('error', handleCrmPoolError);
+  return crm;
+}
+
+export async function checkCrmRead() {
+  if (!crmConfigured()) return false;
+  const result = await crmPool().query(`SELECT current_setting('transaction_read_only') AS mode,
+    has_table_privilege(current_user,'ewm_commercial.contacts','INSERT,UPDATE,DELETE') AS writes,
+    EXISTS(SELECT 1 FROM ewm_commercial.contacts) AS readable`);
+  if (result.rows[0].mode !== 'on' || result.rows[0].writes)
+    throw new Error('Eco CRM: privilegi non conformi');
+  return true;
+}
+
+export async function readContacts(term: string) {
+  if (!crmConfigured()) return null;
+  await checkCrmRead();
   const pattern = '%' + term.replace(/[\\%_]/g, '\\$&') + '%';
 
-  const { rows } = await crm.query(
+  const { rows } = await crmPool().query(
     `SELECT id, kind, title, email, company, status FROM ewm_commercial.contacts
        WHERE title ILIKE $1 OR email ILIKE $1 OR company ILIKE $1
        ORDER BY title, id LIMIT 20`,

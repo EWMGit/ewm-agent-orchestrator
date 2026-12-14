@@ -87,6 +87,7 @@ services:
       START_PAUSED: ${START_PAUSED:-true}
       GIT_POLL_INTERVAL_SECONDS: ${GIT_POLL_INTERVAL_SECONDS:-300}
       SEED_DEFAULT_MISSION: ${SEED_DEFAULT_MISSION:-true}
+      EWM_START_DISCOVERY: "true"
       ECO_CRM_READ_DATABASE_URL: ${ECO_CRM_READ_DATABASE_URL:-}
       BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY:-}
       EXTERNAL_API_KEY: ${EXTERNAL_API_KEY:-}
@@ -94,6 +95,7 @@ services:
       - "3000"
     volumes:
       - orchestrator_workspaces:/data/workspaces
+      - /home/ewmadmin/.ewm-commercial:/run/ewm-crm:ro
     mem_limit: 1536m
     memswap_limit: 1536m
     cpus: 1.0
