@@ -1,3 +1,4 @@
+import { Office, FileQueue, PdfCase } from './Office';
 import { useEffect, useState } from 'react';
 import { ExternalLink, FileSpreadsheet, ListChecks, Search, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
@@ -5,7 +6,7 @@ import { Banner, Button, Capsule, EmptyState, PageHeader, Section } from '../ui'
 import { CommercialQueue } from './CommercialQueue';
 
 type Preview = { file: string; headers: string[]; rows: string[][]; total: number; duplicates: Set<number> };
-type SubTab = 'queue' | 'research' | 'import';
+type SubTab = 'office' | 'queue' | 'research' | 'import';
 
 async function previewFile(file: File): Promise<Preview> {
   if (file.size > 5 * 1024 * 1024) throw new Error('Il file supera il limite di 5 MB.');
@@ -14,7 +15,7 @@ async function previewFile(file: File): Promise<Preview> {
     const { readSheet } = await import('read-excel-file/browser');
     const sheet = await readSheet(file, 1);
     records = sheet.map((row) =>
-      row.map((cell) => (cell instanceof Date ? cell.toISOString().slice(0, 10) : String(cell ?? '')))
+      row.map((cell) => (cell instanceof Date ? cell.toISOString().slice(0, 10) : String(cell ?? ''))),
     );
   } else if (/\.csv$/i.test(file.name)) {
     const { default: Papa } = await import('papaparse');
@@ -29,10 +30,11 @@ async function previewFile(file: File): Promise<Preview> {
   const [header, ...data] = records;
   if (!header || !data.length) throw new Error('Il file deve contenere intestazioni e almeno una riga.');
   if (header.length > 50 || data.length > 5000) throw new Error('Limite: 50 colonne e 5.000 righe.');
-  if (data.some((row) => row.length > header.length)) throw new Error('Una riga ha più colonne delle intestazioni.');
+  if (data.some((row) => row.length > header.length))
+    throw new Error('Una riga ha più colonne delle intestazioni.');
   const headers = header.map((cell, index) => cell.trim() || `Colonna ${index + 1}`);
   const exactKeys = headers.flatMap((cell, index) =>
-    /^(e[- ]?mail|p\.?\s?iva|partita\s+iva|vat)$/i.test(cell) ? [index] : []
+    /^(e[- ]?mail|p\.?\s?iva|partita\s+iva|vat)$/i.test(cell) ? [index] : [],
   );
   const seen = new Map<string, number>();
   const duplicates = new Set<number>();
@@ -53,8 +55,13 @@ async function previewFile(file: File): Promise<Preview> {
 }
 
 export function CommercialPage() {
-  const [subTab, setSubTab] = useState<SubTab>('queue');
-  const [status, setStatus] = useState<{ cycle?: boolean; crm: boolean; research: boolean; webSearch: boolean }>();
+  const [subTab, setSubTab] = useState<SubTab>('office');
+  const [status, setStatus] = useState<{
+    cycle?: boolean;
+    crm: boolean;
+    research: boolean;
+    webSearch: boolean;
+  }>();
   const [mode, setMode] = useState<'crm' | 'research'>('research');
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<{ title: string; url?: string; description?: string }[]>([]);
@@ -83,7 +90,8 @@ export function CommercialPage() {
 
   async function generateBrief(event: React.FormEvent) {
     event.preventDefault();
-    const evidence = briefSource === 'search' ? search : preview && { headers: preview.headers, rows: preview.rows };
+    const evidence =
+      briefSource === 'search' ? search : preview && { headers: preview.headers, rows: preview.rows };
     if (!evidence || (Array.isArray(evidence) && !evidence.length)) return;
     setBrief('');
     setBriefError('');
@@ -111,7 +119,7 @@ export function CommercialPage() {
           results.map((row) => ({
             title: row.title,
             description: [row.company, row.email, row.status].filter(Boolean).join(' · '),
-          }))
+          })),
         );
       } else {
         setSearch((await api.commercialResearch(query.trim())).results);
@@ -134,6 +142,7 @@ export function CommercialPage() {
             {(
               [
                 ['queue', 'Coda & Pratiche', ListChecks],
+                ['office', 'Ufficio commerciale', Sparkles],
                 ['research', 'Ricerca & Analisi AI', Search],
                 ['import', 'Controllo Excel / CSV', FileSpreadsheet],
               ] as const
@@ -154,7 +163,13 @@ export function CommercialPage() {
         }
       />
 
-      {subTab === 'queue' && <CommercialQueue />}
+      {subTab === 'office' && <Office />}
+      {subTab === 'queue' && (
+        <>
+          <PdfCase />
+          <CommercialQueue />
+        </>
+      )}
 
       {subTab === 'research' && (
         <div className="space-y-6">
@@ -163,7 +178,9 @@ export function CommercialPage() {
             accessory={
               status && (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Capsule tint={status.crm ? 'green' : 'gray'}>Eco CRM: {status.crm ? 'Attivo' : 'Non configurato'}</Capsule>
+                  <Capsule tint={status.crm ? 'green' : 'gray'}>
+                    Eco CRM: {status.crm ? 'Attivo' : 'Non configurato'}
+                  </Capsule>
                   <Capsule tint={status.research ? 'green' : 'gray'}>
                     {status.webSearch ? 'Web Brave' : 'GLEIF'}: {status.research ? 'Attivo' : 'Off'}
                   </Capsule>
@@ -186,12 +203,18 @@ export function CommercialPage() {
                       setSearchError('');
                     }}
                   >
-                    <option value="research">{status?.webSearch ? 'Web pubblico' : 'Registro aziende GLEIF'}</option>
+                    <option value="research">
+                      {status?.webSearch ? 'Web pubblico' : 'Registro aziende GLEIF'}
+                    </option>
                     <option value="crm">Eco CRM</option>
                   </select>
                 </label>
                 <label className="grid min-w-[220px] flex-1 gap-1 text-[12px] font-semibold text-label">
-                  {mode === 'crm' ? 'Nome, azienda o email' : status?.webSearch ? 'Azienda o settore' : 'Ragione sociale'}
+                  {mode === 'crm'
+                    ? 'Nome, azienda o email'
+                    : status?.webSearch
+                      ? 'Azienda o settore'
+                      : 'Ragione sociale'}
                   <input
                     className="field"
                     required
@@ -217,7 +240,9 @@ export function CommercialPage() {
               )}
               {searchError && <Banner kind="error">{searchError}</Banner>}
               {searched && search.length === 0 && (
-                <EmptyState title="Nessun risultato">Prova con una ragione sociale o parola chiave diversa.</EmptyState>
+                <EmptyState title="Nessun risultato">
+                  Prova con una ragione sociale o parola chiave diversa.
+                </EmptyState>
               )}
               {search.length > 0 && (
                 <ul className="divide-y divide-[var(--separator)] rounded-xl bg-[var(--fill)] px-4">
@@ -236,7 +261,9 @@ export function CommercialPage() {
                       ) : (
                         <strong className="text-[14px] text-label">{row.title}</strong>
                       )}
-                      {row.description && <p className="mt-0.5 text-[13px] text-label-2">{row.description}</p>}
+                      {row.description && (
+                        <p className="mt-0.5 text-[13px] text-label-2">{row.description}</p>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -335,6 +362,7 @@ export function CommercialPage() {
                     {preview.duplicates.size} possibili doppioni (email / P.IVA)
                   </Capsule>
                 </div>
+                <FileQueue key={preview.file} {...preview} />
                 <div className="overflow-auto rounded-xl border border-[var(--separator)]">
                   <table className="w-full border-collapse text-left text-[13px]">
                     <thead className="bg-[var(--fill)]">

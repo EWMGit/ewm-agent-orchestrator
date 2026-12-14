@@ -15,6 +15,9 @@ nodeProxyRouter.all(/^\/([0-9a-fA-F-]{36})(\/.*)$/, async (req, res) => {
   const nodeId = req.params[0];
   const subPath = req.params[1] || '/';
 
+  if (subPath.startsWith('/api/commercial') && req.user?.role !== 'admin') {
+    return res.sendStatus(403);
+  }
   // Impedisce proxy ricorsivi o verso auth
   if (!subPath.startsWith('/api/') || subPath.startsWith('/api/node-proxy') || subPath.startsWith('/api/auth')) {
     res.status(400).json({ error: 'Percorso proxy non consentito' });
@@ -37,6 +40,10 @@ nodeProxyRouter.all(/^\/([0-9a-fA-F-]{36})(\/.*)$/, async (req, res) => {
   const headers: Record<string, string> = {
     Accept: req.headers.accept || 'application/json',
   };
+  if (subPath === '/api/commercial/office' && req.user?.role === 'admin') {
+    headers['X-Ewm-Reviewer'] = req.user.uid;
+    res.setHeader('Cache-Control', 'no-store');
+  }
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
   const hasBody = !['GET', 'HEAD'].includes(req.method.toUpperCase());
@@ -52,7 +59,7 @@ nodeProxyRouter.all(/^\/([0-9a-fA-F-]{36})(\/.*)$/, async (req, res) => {
       headers,
       body,
       redirect: 'error',
-      signal: AbortSignal.timeout(subPath === '/api/commercial/brief' ? 95_000 : 30_000),
+      signal: AbortSignal.timeout(['/api/commercial/brief','/api/commercial/office'].includes(subPath) ? 95_000 : 30_000),
     });
 
     res.status(upstream.status);
@@ -130,7 +137,7 @@ async function fetchNodeSummary(node: RemoteNodeRow): Promise<{
   const apiKey = decryptSecret(node.api_key_encrypted);
   try {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
     const res = await fetch(`${node.base_url}/api/external/summary`, {
       headers,

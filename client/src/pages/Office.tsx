@@ -1,0 +1,640 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api/client';
+import { Button, Banner, Section } from '../ui';
+const names = ['Direzione', 'Ricerca', 'Tecnico gare', 'CRM e relazioni', 'Verificatore'];
+const sections = [
+  'Direzione',
+  'Gare TED',
+  'Opportunità',
+  'Approvazioni',
+  'Follow-up',
+  'Chat',
+  'Registro',
+  'Integrazioni',
+];
+const stamp = (v: string) => new Date(v).toLocaleString('it-IT');
+type OfficeData = {
+  settings: {
+    goal: string;
+    territory: string;
+    knowledge: string;
+    revision: number;
+    next_scan: string;
+    scan_status: string;
+  };
+  notices: {
+    code: string;
+    buyer: string;
+    title: string;
+    link: string;
+    deadline: string;
+    upcoming: boolean;
+    queued: boolean;
+  }[];
+  cases: {
+    id: string;
+    company: string;
+    decision: string;
+    assessment?: { score: number; issues: string[]; recommendation: string };
+    notice?: string;
+    verdict: string;
+    proposal: string;
+  }[];
+  actions: { id: string; body: string; status: string; recipient: string; channel: string; reason: string }[];
+  checks: { name: string; checked: string; next_run: string; result: string }[];
+  events: { id: number; company: string; actor: string; action: string; detail: string; created: string }[];
+  messages: { id: number; role: number; question: string; answer: string }[];
+  report: { total: number; done: number; blocked: number; tenders: number };
+  crm: boolean;
+  brave: boolean;
+};
+type Follow = {
+  id: string;
+  company: string;
+  title: string;
+  next_due: string;
+  pending: number;
+  last_activity: string;
+};
+const card = 'rounded-xl bg-[var(--fill)] p-4 space-y-2 break-words';
+const label = 'grid gap-1 text-[13px] text-label-2';
+export function Office() {
+  const [tab, setTab] = useState(0),
+    [data, set] = useState<OfficeData>(),
+    [msg, message] = useState(''),
+    [err, error] = useState(''),
+    [busy, working] = useState(false),
+    [role, select] = useState(0),
+    [rows, follow] = useState<Follow[]>(),
+    [filter, search] = useState('');
+  async function refresh() {
+    set(await api.office<OfficeData>());
+  }
+  useEffect(() => {
+    refresh().catch(() => error('Ufficio non raggiungibile. Verifica il nodo selezionato.'));
+  }, []);
+  async function act(payload?: Record<string, unknown>) {
+    working(true);
+    error('');
+    message('');
+    try {
+      if (payload) {
+        const result = await api.office<{ detail?: string; rows?: Follow[] }>(payload);
+        if (result.rows) follow(result.rows);
+        message(result.detail || 'Operazione completata');
+      }
+      await refresh();
+    } catch (e) {
+      error(e instanceof Error ? e.message : 'Operazione non riuscita');
+    } finally {
+      working(false);
+    }
+  }
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2">
+        {sections.map((s, i) => (
+          <Button
+            key={s}
+            variant={tab === i ? 'filled' : 'gray'}
+            onClick={() => {
+              setTab(i);
+              message('');
+              error('');
+            }}
+          >
+            {s}
+            {i === 3 && data ? ' · ' + data.actions.filter((x) => x.status === 'pending').length : ''}
+          </Button>
+        ))}
+        <Button disabled={busy} onClick={() => act()}>
+          Aggiorna
+        </Button>
+      </div>
+      {err && <Banner kind="error">{err}</Banner>}
+      {msg && <p role="status">{msg}</p>}
+      {data && (
+        <Section title={sections[tab]}>
+          <div className="space-y-4 p-5 text-sm" key={tab}>
+            {tab === 0 && (
+              <details className={card} open>
+                <summary className="font-semibold cursor-pointer">Controlli automatici</summary>
+                <p>
+                  Con ricerca autonoma attiva · aziende ogni 6 ore a coda libera · gare ogni 2 ore · posta e
+                  WhatsApp non collegati
+                </p>
+                {data.checks.map((j) => (
+                  <div key={j.name} className="border-t py-2">
+                    <strong>{j.name}</strong> · {j.checked ? stamp(j.checked) : 'In attesa'} · prossimo
+                    controllo dal {stamp(j.next_run)}
+                    <p className="whitespace-pre-line">{j.result}</p>
+                  </div>
+                ))}
+              </details>
+            )}
+            {tab === 0 && (
+              <>
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                  {[
+                    ['Pratiche', data.report.total],
+                    ['Cicli conclusi', data.report.done],
+                    ['Da rivedere', data.report.blocked],
+                    ['Da TED', data.report.tenders],
+                  ].map(([k, v]) => (
+                    <div className={card} key={k}>
+                      <strong className="block text-2xl">{v}</strong>
+                      {k}
+                    </div>
+                  ))}
+                </div>
+                <p className="text-label-2">
+                  Pratiche create negli ultimi 7 giorni. Le direttive si applicano ai nuovi cicli.
+                </p>
+                <form
+                  key={data.settings.revision}
+                  className="grid gap-3"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void act({
+                      action: 'settings',
+                      revision: data.settings.revision,
+                      ...Object.fromEntries(new FormData(e.currentTarget)),
+                    });
+                  }}
+                >
+                  <label className={label}>
+                    Direttiva per i cinque ruoli
+                    <textarea
+                      name="goal"
+                      className="field"
+                      rows={3}
+                      defaultValue={data.settings.goal}
+                      minLength={5}
+                      maxLength={500}
+                      required
+                    />
+                  </label>
+                  <label className={label}>
+                    Filtro geografico letterale facoltativo · città GLEIF o testo avviso TED
+                    <input
+                      className="field"
+                      name="territory"
+                      defaultValue={data.settings.territory}
+                      placeholder="Es. Messina"
+                      maxLength={80}
+                    />
+                  </label>
+                  <label className={label}>
+                    Conoscenze aziendali verificate · solo informazioni interne pertinenti
+                    <textarea
+                      className="field"
+                      name="knowledge"
+                      rows={5}
+                      maxLength={1200}
+                      defaultValue={data.settings.knowledge}
+                    />
+                  </label>
+                  <Button type="submit" variant="filled" disabled={busy}>
+                    Salva direttiva e aggiorna ricerca gare
+                  </Button>
+                </form>
+              </>
+            )}
+            {tab === 1 && (
+              <>
+                <p>
+                  {data.settings.scan_status || 'Prima scansione in attesa'} · Prossima scansione dal{' '}
+                  {stamp(data.settings.next_scan)}, con ricerca autonoma attiva e nodo in esecuzione.
+                </p>
+                <p className="text-label-2">
+                  Italia · avvisi standard di raccolta e trasporto degli ultimi 30 giorni. Verifica lotti,
+                  termini e rettifiche nella fonte. Il PDF è l’avviso ufficiale, gli allegati tecnici possono
+                  essere separati.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button disabled={busy} onClick={() => act({ action: 'scan' })}>
+                    Cerca ora su TED
+                  </Button>
+                  <input
+                    className="field"
+                    placeholder="Filtra gare per ente o oggetto"
+                    value={filter}
+                    onChange={(e) => search(e.target.value)}
+                  />
+                </div>
+                {data.notices
+                  .filter((n) => (n.buyer + n.title).toLowerCase().includes(filter.toLowerCase()))
+                  .map((n) => (
+                    <div key={n.code} className={card}>
+                      <strong>{n.buyer}</strong>
+                      <p>{n.title}</p>
+                      <p>Termine indicativo · {n.deadline || 'Da verificare'}</p>
+                      <div className="flex flex-wrap items-center gap-4">
+                        <a className="underline" href={n.link} target="_blank" rel="noreferrer">
+                          TED {n.code}
+                        </a>
+                        <a
+                          className="underline"
+                          href={n.link.replace('/html', '/pdf')}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Avviso PDF
+                        </a>
+                        {n.queued ? (
+                          'In lavorazione o analizzata'
+                        ) : n.upcoming ? (
+                          <Button disabled={busy} onClick={() => act({ action: 'notice', code: n.code })}>
+                            Assegna al reparto
+                          </Button>
+                        ) : (
+                          'Verifica manuale'
+                        )}
+                      </div>
+                    </div>
+                  ))}
+              </>
+            )}
+            {tab === 2 && (
+              <>
+                <p>
+                  La priorità è indicativa. Il verificatore può bloccare una pratica a prescindere dal
+                  punteggio.
+                </p>
+                {data.cases.length === 0 && <p>Nessun ciclo concluso.</p>}
+                {[...data.cases]
+                  .sort((a, b) => (b.assessment?.score ?? 0) - (a.assessment?.score ?? 0))
+                  .map((c) => (
+                    <details key={c.id} className={card}>
+                      <summary className="cursor-pointer">
+                        <strong>{c.company}</strong> ·{' '}
+                        {c.assessment
+                          ? c.assessment.score + '/100 · ' + c.assessment.recommendation
+                          : 'Storico precedente'}{' '}
+                        ·{' '}
+                        {c.decision === 'archive'
+                          ? 'Archiviata'
+                          : c.decision === 'rework'
+                            ? 'Riassegnata'
+                            : c.decision === 'monitor'
+                              ? 'In osservazione'
+                              : c.notice || ''}
+                      </summary>
+                      <p>{c.verdict}</p>
+                      {c.assessment?.issues.map((i) => (
+                        <p key={i} className="font-semibold">
+                          {i}
+                        </p>
+                      ))}
+                      {c.decision === 'review' && (
+                        <form
+                          className="grid gap-2"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void act({
+                              action: 'propose',
+                              id: c.id,
+                              ...Object.fromEntries(new FormData(e.currentTarget)),
+                            });
+                          }}
+                        >
+                          <select name="channel" className="field">
+                            <option value="task">Task CRM</option>
+                            <option value="email">Email</option>
+                            <option value="whatsapp">WhatsApp</option>
+                            <option value="calendar">Appuntamento</option>
+                          </select>
+                          <input
+                            name="recipient"
+                            required
+                            className="field"
+                            placeholder="Azienda o destinatario"
+                            maxLength={180}
+                          />
+                          <textarea
+                            name="body"
+                            required
+                            rows={3}
+                            className="field"
+                            maxLength={1200}
+                            defaultValue={c.proposal}
+                          />
+                          <Button type="submit" disabled={busy}>
+                            Prepara bozza interna
+                          </Button>
+                        </form>
+                      )}
+                      {!['archive', 'rework'].includes(c.decision) && (
+                        <form
+                          className="flex flex-wrap gap-2"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void act({
+                              action: 'review',
+                              id: c.id,
+                              ...Object.fromEntries(new FormData(e.currentTarget)),
+                            });
+                          }}
+                        >
+                          <select className="field" name="decision">
+                            <option value="rework">Riassegna al coordinamento</option>
+                            <option value="monitor">Metti in osservazione</option>
+                            <option value="archive">Archivia</option>
+                          </select>
+                          <input
+                            name="reason"
+                            className="field"
+                            placeholder="Motivo o correzione"
+                            required
+                            minLength={3}
+                            maxLength={500}
+                          />
+                          <Button type="submit" disabled={busy}>
+                            Conferma e ritira bozze pendenti
+                          </Button>
+                        </form>
+                      )}
+                    </details>
+                  ))}
+              </>
+            )}
+            {tab === 3 && (
+              <>
+                <p>
+                  Solo approvazioni interne. Nessuna scrittura sul CRM e nessun invio esterno. Le bozze
+                  approvate non vengono spedite automaticamente.
+                </p>
+                {!data.actions.length && <p>Nessuna proposta.</p>}
+                {data.actions.map((a) => (
+                  <div className={card} key={a.id}>
+                    <strong>
+                      {a.channel} · {a.recipient}
+                    </strong>
+                    <p className="whitespace-pre-wrap">{a.body}</p>
+                    {a.status === 'pending' ? (
+                      <form
+                        className="flex flex-wrap gap-2"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const f = new FormData(e.currentTarget);
+                          void act({
+                            action: 'decide',
+                            id: a.id,
+                            approve: f.get('decision') === 'yes',
+                            reason: f.get('reason'),
+                          });
+                        }}
+                      >
+                        <select name="decision" className="field" required defaultValue="">
+                          <option value="" disabled>
+                            Decidi…
+                          </option>
+                          <option value="no">Rifiuta</option>
+                          <option value="yes">Approva internamente</option>
+                        </select>
+                        <input
+                          name="reason"
+                          required
+                          minLength={3}
+                          maxLength={250}
+                          placeholder="Motivazione"
+                          className="field"
+                        />
+                        <Button type="submit" disabled={busy}>
+                          Conferma decisione
+                        </Button>
+                      </form>
+                    ) : (
+                      <p>
+                        {a.status === 'approved'
+                          ? 'Approvata internamente'
+                          : a.status === 'rejected'
+                            ? 'Rifiutata'
+                            : 'Ritirata'}{' '}
+                        · {a.reason}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </>
+            )}
+            {tab === 4 && (
+              <>
+                <Button disabled={busy || !data.crm} onClick={() => act({ action: 'followups' })}>
+                  Leggi follow-up aperti da Eco CRM
+                </Button>
+                {rows?.length === 0 && <p>Nessun follow-up aperto.</p>}
+                {rows?.map((r) => (
+                  <div className={card} key={r.id}>
+                    <strong>
+                      {r.title} · {r.company}
+                    </strong>
+                    <p>
+                      {r.pending} da fare · Prima scadenza {r.next_due || 'da definire'} · Ultima attività
+                      aggiornata {r.last_activity || 'non disponibile'}
+                    </p>
+                  </div>
+                ))}
+              </>
+            )}
+            {tab === 5 && (
+              <>
+                <p>
+                  Chat interna con memoria per ruolo. Per assegnare un lavoro usa Direzione o Coda & Pratiche.
+                </p>
+                <select className="field" value={role} onChange={(e) => select(Number(e.target.value))}>
+                  {names.map((n, i) => (
+                    <option key={i} value={i}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+                <form
+                  className="grid gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void act({
+                      action: 'chat',
+                      role,
+                      question: new FormData(e.currentTarget).get('question'),
+                    });
+                  }}
+                >
+                  <textarea
+                    name="question"
+                    className="field"
+                    minLength={3}
+                    maxLength={800}
+                    required
+                    placeholder="Chiedi un parere sulle ultime pratiche"
+                  />
+                  <Button type="submit" disabled={busy}>
+                    {busy ? 'Elaborazione…' : 'Chiedi al ruolo'}
+                  </Button>
+                </form>
+                {data.messages
+                  .filter((m) => m.role === role)
+                  .map((m) => (
+                    <div className={card} key={m.id}>
+                      <strong>{m.question}</strong>
+                      <p>{m.answer}</p>
+                    </div>
+                  ))}
+              </>
+            )}
+            {tab === 6 &&
+              data.events.map((e) => (
+                <div key={e.id} className={card}>
+                  <strong>
+                    {e.company} · {e.action}
+                  </strong>
+                  <p>{e.detail}</p>
+                  <small>
+                    {stamp(e.created)} · {e.actor}
+                  </small>
+                </div>
+              ))}
+            {tab === 7 &&
+              [
+                ['Eco CRM', data.crm ? 'Configurato · sola lettura' : 'Da configurare'],
+                ['Internet', 'GLEIF e TED · fonti pubbliche'],
+                ['Brave Search', data.brave ? 'Configurato' : 'Chiave API mancante'],
+                ['Email, WhatsApp, calendario e task CRM', 'Solo bozze · nessun invio'],
+              ].map(([key, v]) => (
+                <div key={key} className={card}>
+                  <strong>{key}</strong>
+                  <p>{v}</p>
+                </div>
+              ))}
+          </div>
+        </Section>
+      )}
+    </div>
+  );
+}
+export function FileQueue({
+  headers,
+  rows,
+  duplicates,
+}: {
+  headers: string[];
+  rows: string[][];
+  duplicates: Set<number>;
+}) {
+  const [column, choose] = useState(-1),
+    [status, set] = useState('');
+  const names = [
+    ...new Set(
+      rows
+        .filter((_, i) => !duplicates.has(i))
+        .map((r) => r[column]?.trim())
+        .filter(Boolean),
+    ),
+  ];
+  return (
+    <div className={card}>
+      <select className="field" value={column} onChange={(e) => choose(Number(e.target.value))}>
+        <option value={-1}>Colonna ragione sociale pubblica</option>
+        {headers.map((h, i) => (
+          <option key={i} value={i}>
+            {h}
+          </option>
+        ))}
+      </select>
+      {column >= 0 && (
+        <>
+          <p>{names.join(' · ')}</p>
+          <Button
+            disabled={!names.length}
+            onClick={async () => {
+              try {
+                set((await api.office<{ detail: string }>({ action: 'batch', names })).detail);
+              } catch {
+                set('Controlla la colonna e usa solo ragioni sociali pubbliche.');
+              }
+            }}
+          >
+            Conferma {names.length} aziende in coda · ricerca pubblica, nessuna scrittura CRM
+          </Button>
+        </>
+      )}
+      <p>{status}</p>
+    </div>
+  );
+}
+export function PdfCase() {
+  const [text, set] = useState(''),
+    [msg, info] = useState(''),
+    [busy, work] = useState(false);
+  return (
+    <details className={card}>
+      <summary className="cursor-pointer font-semibold">Analizza un capitolato PDF</summary>
+      <p>
+        PDF testuale fino a 1,2 MB. Il server estrae le righe rilevanti delle prime 80 pagine. Controlla e
+        correggi l’estratto prima di assegnarlo.
+      </p>
+      <input
+        type="file"
+        accept=".pdf"
+        disabled={busy}
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          set('');
+          info('');
+          if (!f) return;
+          if (f.size > 1200000) return info('File troppo grande.');
+          work(true);
+          try {
+            const bytes = new Uint8Array(await f.arrayBuffer());
+            let s = '';
+            for (let i = 0; i < bytes.length; i += 8192)
+              s += String.fromCharCode(...bytes.slice(i, i + 8192));
+            set((await api.office<{ text: string }>({ action: 'pdf', data: btoa(s) })).text);
+          } catch (e) {
+            info(String(e));
+          } finally {
+            work(false);
+          }
+        }}
+      />
+      {text && (
+        <form
+          className="grid gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            work(true);
+            try {
+              await api.addCase(String(new FormData(e.currentTarget).get('company')), text, false);
+              set('');
+              info('In coda');
+            } catch (e) {
+              info(String(e));
+            } finally {
+              work(false);
+            }
+          }}
+        >
+          <input
+            required
+            minLength={2}
+            maxLength={120}
+            className="field"
+            name="company"
+            placeholder="Ragione sociale pubblica per la ricerca esterna"
+          />
+          <textarea
+            rows={7}
+            maxLength={1800}
+            className="field"
+            value={text}
+            onChange={(e) => set(e.target.value)}
+          />
+          <Button disabled={busy} type="submit">
+            Conferma estratto e assegna
+          </Button>
+        </form>
+      )}
+      <p>{msg}</p>
+    </details>
+  );
+}
