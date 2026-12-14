@@ -1,3 +1,4 @@
+import { CommercialQueue } from './CommercialQueue';
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { Button, PageHeader } from '../ui';
@@ -44,7 +45,7 @@ async function previewFile(file: File): Promise<Preview> {
 }
 
 export function CommercialPage() {
-  const [status, setStatus] = useState<{ crm: boolean; research: boolean; webSearch: boolean }>();
+  const [status, setStatus] = useState<{ cycle?: boolean; crm: boolean; research: boolean; webSearch: boolean }>();
   const [mode, setMode] = useState<'crm' | 'research'>('crm');
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<{ title: string; url?: string; description?: string }[]>([]);
@@ -107,22 +108,7 @@ export function CommercialPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Commerciale" subtitle="Cerca contatti in Eco CRM, trova fonti aziendali e controlla i file prima dell’importazione." />
-      <details className="rounded-2xl bg-[var(--fill)] p-5">
-        <summary className="cursor-pointer font-semibold">Ruoli commerciali · ciclo in progettazione</summary>
-        <p className="mt-3 text-label-2">Il pilota funziona su richiesta. Queste mansioni sono previste per il ciclo automatico.</p>
-        <ol className="mt-4 list-decimal space-y-3 pl-5">
-          {[
-            ['Coordinamento commerciale', 'Stabilisce le priorità, assegna le attività e valuta i risultati del ciclo.'],
-            ['Ricerca aziende e opportunità', 'Individua gestori, territori serviti e nuovi affidamenti, indicando le fonti.'],
-            ['Analisi gare e capitolati', 'Confronta i requisiti con i moduli EWM e segnala scadenze e lacune tecniche.'],
-            ['Gestione CRM e follow-up', 'Controlla lo storico e i duplicati, prepara attività e bozze di contatto.'],
-            ['Verifica finale', 'Controlla fonti, dati e autorizzazioni e rimanda le anomalie al coordinamento.'],
-          ].map(([role, description]) => (
-            <li key={role}><strong>{role}</strong><p className="text-label-2">{description}</p></li>
-          ))}
-        </ol>
-        <p className="mt-4">Le modifiche al CRM e gli invii richiedono la tua conferma.</p>
-      </details>
+      {status?.cycle && <CommercialQueue />}
       <section className="space-y-4 rounded-2xl bg-[var(--fill)] p-5">
         <h2 className="text-lg font-semibold">Ricerca</h2>
         <form className="flex flex-wrap items-end gap-3" onSubmit={submit}>

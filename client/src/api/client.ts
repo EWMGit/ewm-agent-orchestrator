@@ -51,7 +51,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export type CommercialCase = {
+  id:string; company:string; step:number; notes:string[]; evidence:string; weekly:boolean;
+  due:string; updated:string; attempts:number; error:string|null;
+  sources:{title:string;url:string;description:string}[];
+};
+
 export const api = {
+  cases: () => request<{paused:boolean; cases:CommercialCase[]}>('/api/commercial/cases'),
+  addCase: (company:string,evidence:string,weekly:boolean) => request('/api/commercial/cases',{
+    method:'POST', body:JSON.stringify({company,evidence,weekly})
+  }),
+  editCase: (id:string,action:'retry'|'stop') => request('/api/commercial/cases/'+id+'/'+action,{method:'POST'}),
   commercialBrief: (instruction: string, evidence: string) => request<{ text: string }>('/api/commercial/brief', {
     method: 'POST', body: JSON.stringify({ instruction, evidence }),
   }),

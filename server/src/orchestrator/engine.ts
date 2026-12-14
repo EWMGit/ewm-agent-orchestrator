@@ -1,3 +1,4 @@
+import { commercialStep } from './commercialCycle.js';
 import { getConfig } from '../config.js';
 import { getPool } from '../db/pool.js';
 import { gitCodebaseAdapter } from '../adapters/gitCodebaseAdapter.js';
@@ -338,6 +339,13 @@ export class OrchestratorEngine {
   ): Promise<boolean> {
     const db = getPool();
     const cfg = getConfig();
+
+    if (!manualJob && !cfg.SEED_DEFAULT_MISSION && await commercialStep(role => {
+      this.state = 'running';
+      this.lastActivity = 'Commerciale · ' + role;
+      eventBus.log('info', this.lastActivity);
+      void this.broadcastStatus().catch(() => {});
+    })) return true;
 
     const missionsRes = manualJob
       ? await db.query<Mission>('SELECT * FROM missions WHERE id = $1', [manualJob.missionId])

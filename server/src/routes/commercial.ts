@@ -1,16 +1,17 @@
 import { Router } from 'express';
-import pg from 'pg';
+import { readContacts, searchGleif } from '../orchestrator/commercialSources.js';
+import { getPool } from '../db/pool.js';
+import { commercialBusy } from '../orchestrator/commercialCycle.js';
 import { z } from 'zod';
 import { getConfig } from '../config.js';
 import { ollamaClient } from '../llm/ollamaClient.js';
 
 export const commercialRouter = Router();
-let crm: pg.Pool | undefined;
 const querySchema = z.object({ query: z.string().trim().min(2).max(160) });
 
 commercialRouter.get('/status', (_req, res) => {
   const config = getConfig();
-  res.json({ crm: Boolean(config.ECO_CRM_READ_DATABASE_URL), research: true, webSearch: Boolean(config.BRAVE_SEARCH_API_KEY) });
+  res.json({ cycle: !config.SEED_DEFAULT_MISSION, crm: Boolean(config.ECO_CRM_READ_DATABASE_URL), research: true, webSearch: Boolean(config.BRAVE_SEARCH_API_KEY) });
 });
 
 commercialRouter.post('/crm/search', async (req, res) => {
@@ -18,26 +19,13 @@ commercialRouter.post('/crm/search', async (req, res) => {
   if (!query.success) return res.status(400).json({ error: 'Inserisci almeno due caratteri.' });
   const connectionString = getConfig().ECO_CRM_READ_DATABASE_URL;
   if (!connectionString) return res.status(503).json({ error: 'Credenziale di sola lettura Eco CRM da configurare.' });
-  if (!crm) {
-    crm = new pg.Pool({ connectionString, max: 2, connectionTimeoutMillis: 5000, statement_timeout: 5000 });
-    crm.on('error', handleCrmPoolError);
-  }
-  const pattern = '%' + query.data.query.replace(/[\\%_]/g, '\\$&') + '%';
   try {
-    const { rows } = await crm.query(
-      `SELECT id, kind, title, email, company, status FROM ewm_commercial.contacts
-       WHERE title ILIKE $1 OR email ILIKE $1 OR company ILIKE $1
-       ORDER BY title, id LIMIT 20`, [pattern],
-    );
+    const rows = await readContacts(query.data.query);
     return res.json({ results: rows });
   } catch {
     return res.status(502).json({ error: 'Eco CRM non raggiungibile con la credenziale di lettura configurata.' });
   }
 });
-
-function handleCrmPoolError() {
-  console.warn('[commercial] Connessione inattiva Eco CRM interrotta.');
-}
 
 commercialRouter.post('/research', async (req, res) => {
   const query = querySchema.safeParse(req.body);
@@ -68,32 +56,6 @@ commercialRouter.post('/research', async (req, res) => {
   }
 });
 
-const leiRecords = z.object({ data: z.array(z.object({
-  id: z.string().regex(/^[A-Z0-9]{20}$/),
-  attributes: z.object({ entity: z.object({
-    legalName: z.object({ name: z.string() }),
-    legalAddress: z.object({ city: z.string().nullish(), country: z.string() }),
-    status: z.string().nullish(),
-  }) }),
-})) });
-
-async function searchGleif(query: string) {
-  const url = new URL('https://api.gleif.org/api/v1/lei-records');
-  url.search = new URLSearchParams({
-    'filter[entity.legalName]': query,
-    'filter[entity.legalAddress.country]': 'IT',
-    'page[size]': '8',
-  }).toString();
-  const response = await fetch(url, { signal: AbortSignal.timeout(10000), redirect: 'error' });
-  if (!response.ok) throw new Error('GLEIF request failed');
-  const records = leiRecords.parse(await response.json()).data;
-  return records.map(({ id, attributes: { entity } }) => ({
-    title: entity.legalName.name,
-    url: 'https://search.gleif.org/#/record/' + id,
-    description: [entity.legalAddress.city, entity.legalAddress.country, entity.status, 'LEI ' + id].filter(Boolean).join(' · '),
-  }));
-}
-
 const briefSchema = z.object({
   instruction: z.string().trim().min(5).max(1000),
   evidence: z.string().trim().min(1).max(10000),
@@ -103,7 +65,7 @@ let briefRunning = false;
 commercialRouter.post('/brief', async (req, res) => {
   const request = briefSchema.safeParse(req.body);
   if (!request.success) return res.status(400).json({ error: 'Istruzione o dati non validi.' });
-  if (briefRunning) return res.status(429).json({ error: 'Un’analisi commerciale è già in corso.' });
+  if (briefRunning || commercialBusy()) return res.status(429).json({ error: 'Un’analisi commerciale è già in corso.' });
   briefRunning = true;
   try {
     const { message } = await ollamaClient.chat({
@@ -123,4 +85,40 @@ commercialRouter.post('/brief', async (req, res) => {
   } finally {
     briefRunning = false;
   }
+});
+
+commercialRouter.use('/cases', (_req,res,next) => {
+  if (getConfig().SEED_DEFAULT_MISSION) return res.status(403).json({error:'Coda disponibile solo sul nodo commerciale.'});
+  next();
+});
+
+commercialRouter.get('/cases', async (_req, res) => {
+  const db = getPool();
+  const { rows } = await db.query(`SELECT * FROM commercial_cases
+    ORDER BY (step<5 OR weekly) DESC, updated DESC LIMIT 100`);
+  res.json({ cases: rows, paused: (await db.query('SELECT paused FROM system_settings WHERE id=1')).rows[0].paused });
+});
+
+commercialRouter.post('/cases', async (req, res) => {
+  const data = z.object({
+    company: z.string().trim().min(2).max(120).regex(/^[^@\r\n\x00]+$/),
+    evidence: z.string().trim().max(1800), weekly: z.boolean()
+  }).strict().safeParse(req.body);
+  if (!data.success) return res.status(400).json({ error: 'Controlla ragione sociale e testo.' });
+  const { company, evidence, weekly } = data.data;
+  const result = await getPool().query(`INSERT INTO commercial_cases(company,evidence,weekly)
+    VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id`, [company, evidence, weekly]);
+  if (!result.rowCount) return res.status(409).json({ error: 'Azienda già in coda o monitorata.' });
+  res.status(201).json(result.rows[0]);
+});
+
+commercialRouter.post('/cases/:id/:action', async (req, res) => {
+  const data = z.object({ id: z.string().uuid(), action: z.enum(['stop','retry']) }).safeParse(req.params);
+  if (!data.success) return res.sendStatus(400);
+  const result = await getPool().query(data.data.action === 'stop'
+    ? 'UPDATE commercial_cases SET weekly=false, updated=now() WHERE id=$1 AND weekly'
+    : 'UPDATE commercial_cases SET attempts=0,error=NULL,due=now(),updated=now() WHERE id=$1 AND attempts>=3',
+    [data.data.id]);
+  if (!result.rowCount) return res.status(409).json({error:'Stato della pratica cambiato.'});
+  res.json({ ok: true });
 });

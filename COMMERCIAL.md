@@ -55,4 +55,24 @@ e mostra solo le aziende italiane con codice LEI.
 L'anteprima Excel/CSV elabora il file nel browser. Su richiesta l'analisi
 invia all'Ollama locale i risultati scelti o le righe in anteprima.
 Il pilota genera proposte. Non contiene operazioni di modifica CRM,
-invio messaggi o esecuzione autonoma in background.
+o invio messaggi.
+
+## Coda commerciale
+
+Il nodo dedicato con `SEED_DEFAULT_MISSION=false` espone la coda nella pagina
+Commerciale. Il comando di avvio e pausa riguarda l'intero Orchestrator del nodo.
+Il ciclo non crea aziende da solo. Aggiungere una ragione sociale pubblica e,
+se disponibile, un estratto di capitolato. Solo la ragione sociale viene inviata
+al registro GLEIF. La ricerca riguarda aziende italiane con LEI e non prova
+l'identità del gestore. La consultazione facoltativa del CRM fornisce al
+modello il conteggio dei possibili riscontri, fino a 20, senza recapiti.
+
+Ogni fase salva un parere locale. Il verificatore rilegge le stesse fonti con
+lo stesso modello e non autorizza operazioni esterne. Gli errori fermano la
+pratica dopo tre tentativi. La ripetizione facoltativa crea una nuova pratica
+sette giorni dopo la conclusione usando lo stesso estratto. La pagina mostra
+fino a 100 pratiche, dando precedenza a quelle attive. I dati persistono
+nel database del pilota. Usare estratti privi di dati personali superflui.
+
+Per il test completo impostare COMMERCIAL_TEST_DATABASE su un database
+PostgreSQL vuoto dedicato e lanciare npm test dalla cartella server.
