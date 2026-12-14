@@ -102,3 +102,20 @@ export async function searchGleif(query: string, page = 1) {
       .join(' · '),
   }));
 }
+
+export async function relationship(contact: string) {
+  const result = await crmPool().query(
+    'SELECT last_activity::date::text AS last_activity,pending,next_due::text AS next_due FROM ewm_commercial.relationships WHERE id=$1',
+    [contact],
+  );
+  return result.rows[0];
+}
+
+export async function openFollowups() {
+  if (!(await checkCrmRead())) return [];
+  const result = await crmPool()
+    .query(`SELECT c.id,c.title,c.company,r.next_due::text AS next_due,r.pending,r.last_activity::date::text AS last_activity
+ FROM ewm_commercial.relationships r JOIN ewm_commercial.contacts c USING(id)
+ WHERE r.pending>0 ORDER BY r.next_due NULLS LAST LIMIT 30`);
+  return result.rows;
+}

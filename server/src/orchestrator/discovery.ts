@@ -29,10 +29,12 @@ export async function discover(db: PoolClient, search: typeof searchGleif, repor
     );
     return true;
   }
+  const area = (await db.query('SELECT territory FROM sales_office')).rows[0].territory.toLowerCase();
   let outcome = 'Nessuna nuova azienda per «' + term + '»';
   for (const row of rows) {
     const lei = row.url.split('/').pop();
     if (
+      (area && !row.description.toLowerCase().includes(area)) ||
       !lei ||
       !/^[A-Z0-9]{20}$/.test(lei) ||
       !row.description.includes('· IT · ACTIVE ·') ||

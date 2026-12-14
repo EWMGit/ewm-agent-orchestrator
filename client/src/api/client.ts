@@ -58,6 +58,7 @@ export type CommercialCase = {
 };
 
 export const api = {
+  office: <T>(payload?:Record<string,unknown>)=>request<T>('/api/commercial/office',payload?{method:'POST',body:JSON.stringify(payload)}:{}),
   discovery: (enabled:boolean) => request('/api/commercial/cases/discovery',{method:'POST',body:JSON.stringify({enabled})}),
   searchNow: () => request('/api/commercial/cases/now',{method:'POST'}),
   cases: () => request<{stats?:{done:number;automatic:number;pending:number;blocked:number};discovery?:{ enabled:boolean; next_run:string; outcome:string|null };paused:boolean; cases:CommercialCase[]}>('/api/commercial/cases'),

@@ -1,11 +1,18 @@
+import { officeCheck } from './checks.js';
+import { scanMarket, noticePdf, webSources } from './market.js';
+import { assess } from './review.js';
+import { relationship } from './commercialSources.js';
 import { discover } from './discovery.js';
 import { getConfig } from '../config.js';
 import { getPool } from '../db/pool.js';
 import { ollamaClient } from '../llm/ollamaClient.js';
 import { readContacts, searchGleif } from './commercialSources.js';
 
-const roles = [
-  ['Coordinamento commerciale', 'Definisci obiettivo e una domanda da verificare.'],
+export const roles = [
+  [
+    'Coordinamento commerciale',
+    'Leggi la direttiva e lo storico. Assegna un compito concreto a Ricerca, Tecnico e CRM. Segnala il criterio per chiudere.',
+  ],
   [
     'Ricerca aziende e opportunità',
     'Distingui corrispondenze GLEIF da omonimi. Indica cosa manca per qualificare il gestore.',
@@ -20,11 +27,16 @@ const roles = [
   ],
   [
     'Verifica finale',
-    'Controlla ogni passaggio rispetto ai dati originali. Evidenzia affermazioni prive di prova, duplicati e verifiche mancanti. Sintetizza la decisione da sottoporre alla direzione.',
+    'Inizia con RIVEDERE se ci sono fatti non supportati, altrimenti con RISCONTRO. Controlla ogni passaggio rispetto ai dati originali. Evidenzia affermazioni prive di prova, duplicati e verifiche mancanti. Sintetizza la decisione da sottoporre alla direzione.',
   ],
 ];
 type Source = { title: string; url: string; description: string };
 type Case = {
+  notice?: string;
+  context?: any;
+  feedback?: string;
+  corrections?: number;
+
   id: string;
   company: string;
   evidence: string;
@@ -58,8 +70,10 @@ export function promptFor(item: Case, crm: string) {
       role: 'user' as const,
       content: JSON.stringify({
         azienda: item.company,
-        estratto: item.evidence,
-        fonti: item.sources.map((s, i) => [i + 1, s.title.slice(0, 120), s.description.slice(0, 110)]),
+        incarico: item.context,
+        correzione: item.feedback,
+        estratto: item.evidence.slice(0, 2200),
+        fonti: item.sources.map((s, i) => [i + 1, s.title.slice(0, 120), s.description.slice(0, 150)]),
         crm,
         pareri: item.notes.map((n) => visibleNote(n).slice(0, 450)),
       }),
@@ -122,9 +136,14 @@ export async function commercialStep(report: (role: string) => void, tools = ser
         !(await client.query('SELECT pg_try_advisory_xact_lock(758166) AS ok')).rows[0].ok
       )
         return false;
+      if (tools === services && ((await scanMarket(client, report)) || (await officeCheck(client, report)))) {
+        await client.query('COMMIT');
+        committed = true;
+        return true;
+      }
       const item = (
         await client.query<Case>(`SELECT * FROM commercial_cases WHERE due<=now() AND attempts<3
-        AND (step<5 OR weekly) ORDER BY due LIMIT 1 FOR UPDATE SKIP LOCKED`)
+        AND (step<5 OR weekly) ORDER BY priority DESC,due LIMIT 1 FOR UPDATE SKIP LOCKED`)
       ).rows[0];
       if (!item) {
         if (!(await discover(client, tools.search, report))) return false;
@@ -134,17 +153,74 @@ export async function commercialStep(report: (role: string) => void, tools = ser
       }
       if (item.step === 5) {
         await client.query('UPDATE commercial_cases SET weekly=false WHERE id=$1', [item.id]);
-        await client.query(`INSERT INTO commercial_cases(company,evidence,weekly) VALUES ($1,$2,true)`, [
-          item.company,
-          item.evidence,
-        ]);
+        await client.query(
+          `INSERT INTO commercial_cases(company,evidence,weekly,notice,sources,feedback) VALUES ($1,$2,true,$3,$4,$5)`,
+          [
+            item.company,
+            item.evidence,
+            item.notice,
+            JSON.stringify(item.notice ? item.sources.slice(0, 1) : []),
+            item.feedback,
+          ],
+        );
       } else {
         const stepStartedAt = new Date();
         lastInferMetrics = null;
         report(roles[item.step][0]);
         let problem = 'Registro GLEIF non raggiungibile';
+        await client.query('SAVEPOINT one_step');
         try {
-          if (item.step === 1 && !item.sources.length) item.sources = await tools.search(item.company);
+          if (!item.context) {
+            const office = (
+              await client.query(
+                'SELECT goal,territory,left(knowledge,1200) AS knowledge,revision FROM sales_office',
+              )
+            ).rows[0];
+            const history = (
+              await client.query(
+                'SELECT left(notes->>4,280) AS esito,decision FROM commercial_cases WHERE id<>$1 AND lower(company)=lower($2) AND step=5 ORDER BY updated DESC LIMIT 2',
+                [item.id, item.company],
+              )
+            ).rows;
+            item.context = { ...office, history };
+          }
+          if (item.step === 1) {
+            if (!item.sources.some((s) => s.url.startsWith('https://search.gleif.org/'))) {
+              const matches = await tools.search(item.company).catch((e) => {
+                if (!item.notice) throw e;
+                item.context.gleif = 'Registro non disponibile';
+                return [];
+              });
+              item.sources.push(...matches.slice(0, 5));
+            }
+            if (tools === services && getConfig().BRAVE_SEARCH_API_KEY) {
+              const web = await webSources(item.company).catch(() => {
+                item.context.web = 'Ricerca web non riuscita';
+                return [];
+              });
+              item.sources.push(...web);
+            }
+            item.sources = Array.from(new Map(item.sources.map((s) => [s.url, s])).values()).slice(0, 10);
+          }
+          let deadline: string | null = null;
+          if (item.notice) {
+            const notice = (
+              await client.query('SELECT deadline::text AS deadline FROM sales_notices WHERE code=$1', [
+                item.notice,
+              ])
+            ).rows[0];
+            deadline = notice?.deadline ?? null;
+            item.context.termineTED = deadline;
+            if (item.step === 2 && tools === services) {
+              const excerpt = await noticePdf(item.notice).catch(() => '');
+              if (excerpt)
+                item.evidence =
+                  item.evidence.slice(0, 550) +
+                  '\nEstratto avviso TED (non capitolato integrale)\n' +
+                  excerpt;
+              else item.context.pdf = 'PDF non disponibile, solo descrizione TED';
+            }
+          }
           let crm = 'Non consultato';
           if (item.step === 3) {
             problem = 'Eco CRM non raggiungibile';
@@ -153,6 +229,18 @@ export async function commercialStep(report: (role: string) => void, tools = ser
               contacts === null
                 ? missingCrm
                 : 'Possibili corrispondenze CRM (massimo 20): ' + contacts.length;
+            const exact = contacts?.filter((c) => c.title?.toLowerCase() === item.company.toLowerCase());
+            if (exact?.length === 1 && tools === services) {
+              const h = await relationship(exact[0].id);
+              if (h)
+                crm +=
+                  ' · riscontro esatto per nome da confermare · ultima attività aggiornata ' +
+                  (h.last_activity ?? 'ignota') +
+                  ' · follow-up aperti ' +
+                  h.pending +
+                  ' · scadenza ' +
+                  (h.next_due ?? 'non indicata');
+            } else if (contacts?.length) crm += ' · abbinamento non univoco, non associare automaticamente';
           } else if (item.step === 4) crm = item.notes[3].split('\n')[0];
           if (await paused()) return false;
           problem = 'Analisi locale non riuscita';
@@ -174,32 +262,65 @@ export async function commercialStep(report: (role: string) => void, tools = ser
           }
           if (await paused()) return false;
           item.notes.push((item.step === 3 ? crm + '\n' : '') + note);
+          const review = item.step === 4 ? assess(item, crm, deadline) : null;
+          const redo = review?.issues.includes('Riferimenti numerici fuori elenco') && !item.corrections;
+          await client.query('INSERT INTO sales_events(case_id,actor,action,detail) VALUES($1,$2,$3,$4)', [
+            item.id,
+            roles[item.step][0],
+            redo ? 'Correzione richiesta' : 'Passaggio completato',
+            note,
+          ]);
+          if (redo) {
+            item.notes = item.notes.slice(0, 1);
+            await client.query(
+              "UPDATE commercial_cases SET step=0,feedback='Ricontrollare le citazioni. Usare solo numeri di fonti presenti.',corrections=corrections+1 WHERE id=$1",
+              [item.id],
+            );
+          }
+          if (review && !redo) {
+            await client.query(
+              "INSERT INTO sales_events(case_id,actor,action,detail) VALUES($1,'Direzione','Riesame',$2)",
+              [item.id, review.recommendation + ' · ' + review.issues.join(' · ')],
+            );
+            if (!review.issues.length)
+              await client.query(
+                "INSERT INTO sales_actions(case_id,channel,recipient,body) VALUES($1,'task',$2,$3) ON CONFLICT DO NOTHING",
+                [item.id, item.company, item.notes[3].split('\n').slice(1).join(' ').slice(0, 500)],
+              );
+          }
           await client.query(
-            `UPDATE commercial_cases SET step=step+1, notes=$2, sources=$3,
+            `UPDATE commercial_cases SET step=step+1, notes=$2, sources=$3,context=$4,evidence=$5,assessment=$6,decision=$7,
             updated=clock_timestamp(), attempts=0,error=NULL,
             due=clock_timestamp()+CASE WHEN step=4 THEN interval '7 days' ELSE interval '0' END WHERE id=$1`,
-            [item.id, JSON.stringify(item.notes), JSON.stringify(item.sources)],
+            [
+              item.id,
+              JSON.stringify(item.notes),
+              JSON.stringify(item.sources),
+              JSON.stringify(item.context),
+              item.evidence,
+              redo ? null : review,
+              redo ? 'open' : review ? (review.issues.length ? 'blocked' : 'review') : 'open',
+            ],
           );
           const m = lastInferMetrics as InferMetrics | null;
-          await client
-            .query(
-              `INSERT INTO commercial_runs (agent_name, cycle_order, target_label, status, model_used, prompt_tokens, output_tokens, prefill_ms, eval_ms, tokens_per_sec, started_at, finished_at)
-               VALUES ($1,$2,$3,'completed',$4,$5,$6,$7,$8,$9,$10,NOW())`,
-              [
-                `${item.step + 1}. ${roles[item.step][0]}`,
-                item.step + 1,
-                item.company,
-                m?.model ?? getConfig().DEFAULT_MODEL,
-                m?.promptTokens ?? 0,
-                m?.outputTokens ?? 0,
-                m?.prefillMs ?? 0,
-                m?.evalMs ?? 0,
-                m?.tokensPerSec ?? 0,
-                stepStartedAt,
-              ]
-            )
-            .catch(() => {});
+          await client.query(
+            `INSERT INTO commercial_runs (agent_name, cycle_order, target_label, status, model_used, prompt_tokens, output_tokens, prefill_ms, eval_ms, tokens_per_sec, started_at, finished_at)
+               VALUES ($1,$2,$3,'completed',$4,$5,$6,$7,$8,$9,$10,clock_timestamp())`,
+            [
+              `${item.step + 1}. ${roles[item.step][0]}`,
+              item.step + 1,
+              item.company,
+              m?.model ?? getConfig().DEFAULT_MODEL,
+              m?.promptTokens ?? 0,
+              m?.outputTokens ?? 0,
+              m?.prefillMs ?? 0,
+              m?.evalMs ?? 0,
+              m?.tokensPerSec ?? 0,
+              stepStartedAt,
+            ],
+          );
         } catch {
+          await client.query('ROLLBACK TO SAVEPOINT one_step');
           if (await paused()) return false;
           await client.query(
             `UPDATE commercial_cases SET attempts=attempts+1,error=$2,updated=now(),
@@ -207,25 +328,23 @@ export async function commercialStep(report: (role: string) => void, tools = ser
             [item.id, problem],
           );
           const m = lastInferMetrics as InferMetrics | null;
-          await client
-            .query(
-              `INSERT INTO commercial_runs (agent_name, cycle_order, target_label, status, model_used, prompt_tokens, output_tokens, prefill_ms, eval_ms, tokens_per_sec, error_message, started_at, finished_at)
-               VALUES ($1,$2,$3,'failed',$4,$5,$6,$7,$8,$9,$10,$11,NOW())`,
-              [
-                `${item.step + 1}. ${roles[item.step][0]}`,
-                item.step + 1,
-                item.company,
-                m?.model ?? getConfig().DEFAULT_MODEL,
-                m?.promptTokens ?? 0,
-                m?.outputTokens ?? 0,
-                m?.prefillMs ?? 0,
-                m?.evalMs ?? 0,
-                m?.tokensPerSec ?? 0,
-                problem,
-                stepStartedAt,
-              ]
-            )
-            .catch(() => {});
+          await client.query(
+            `INSERT INTO commercial_runs (agent_name, cycle_order, target_label, status, model_used, prompt_tokens, output_tokens, prefill_ms, eval_ms, tokens_per_sec, error_message, started_at, finished_at)
+               VALUES ($1,$2,$3,'failed',$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp())`,
+            [
+              `${item.step + 1}. ${roles[item.step][0]}`,
+              item.step + 1,
+              item.company,
+              m?.model ?? getConfig().DEFAULT_MODEL,
+              m?.promptTokens ?? 0,
+              m?.outputTokens ?? 0,
+              m?.prefillMs ?? 0,
+              m?.evalMs ?? 0,
+              m?.tokensPerSec ?? 0,
+              problem,
+              stepStartedAt,
+            ],
+          );
         }
       }
       await client.query('COMMIT');

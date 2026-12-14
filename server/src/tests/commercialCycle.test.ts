@@ -80,6 +80,112 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
       (await db.query('SELECT * FROM commercial_cases WHERE discovered_lei IS NOT NULL')).rowCount,
       1,
     );
+    const { officeCheck } = await import('../orchestrator/checks.js');
+    const checks = await db.connect();
+    try {
+      await checks.query("UPDATE sales_checks SET next_run=now()+interval '1 day' WHERE name='Concorrenti'");
+      for (let i = 0; i < 3; i++)
+        assert.equal(
+          await officeCheck(
+            checks,
+            () => {},
+            async () => [],
+          ),
+          true,
+        );
+      assert.equal(
+        await officeCheck(
+          checks,
+          () => {},
+          async () => [],
+        ),
+        false,
+      );
+    } finally {
+      checks.release();
+    }
+    const { scanMarket, tedLink } = await import('../orchestrator/market.js');
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const date = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+      await scanMarket(
+        client,
+        () => {},
+        async () =>
+          [1, -1].map((d) => ({
+            code: d + 2 + '-2026',
+            buyer: 'Gestore ' + d,
+            title: 'RFID',
+            description: 'Servizio RFID',
+            published: date(0),
+            deadline: date(d),
+            link: tedLink(d + 2 + '-2026'),
+          })),
+      );
+      await client.query('COMMIT');
+    } finally {
+      client.release();
+    }
+    const c = (await db.query('SELECT * FROM commercial_cases WHERE notice IS NOT NULL')).rows;
+    assert.deepEqual(
+      c.map((r) => r.notice),
+      ['3-2026'],
+    );
+    for (let i = 0; i < 5; i++)
+      assert.equal(
+        await commercialStep(() => {}, {
+          search: async () => [],
+          contacts: async () => [],
+          infer: async () => 'RISCONTRO verificare RFID [1]',
+        }),
+        true,
+      );
+    const express = (await import('express')).default;
+    const { office } = await import('../routes/office.js');
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/office',
+      (req, res, next) => {
+        Object.assign(req, { user: { uid: 'test', role: 'admin' } });
+        next();
+      },
+      office,
+    );
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await new Promise<void>((resolve) => server.once('listening', resolve));
+      const url = 'http://127.0.0.1:' + (server.address() as import('node:net').AddressInfo).port + '/office';
+      const post = async (p: unknown) =>
+        (
+          await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(p),
+          })
+        ).status;
+      const state = (await (await fetch(url)).json()) as any;
+      assert.equal(state.actions.length, 1);
+      const approve = { action: 'decide', approve: true, id: state.actions[0].id, reason: 'Solo prova' };
+      assert.equal(await post(approve), 200);
+      assert.equal(await post(approve), 409);
+      await db.query('UPDATE sales_notices SET deadline=current_date');
+      assert.equal(
+        await post({ action: 'propose', channel: 'email', recipient: 'Test', body: 'Prova', id: c[0].id }),
+        409,
+      );
+      assert.equal(
+        await post({ action: 'review', decision: 'rework', reason: 'Rivedere dati', id: c[0].id }),
+        200,
+      );
+      assert.equal(
+        (await db.query("SELECT * FROM commercial_cases WHERE notice='3-2026' AND step=0")).rowCount,
+        1,
+      );
+    } finally {
+      server.close();
+    }
   } finally {
     await closePool();
   }
