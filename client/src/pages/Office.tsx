@@ -64,7 +64,15 @@ type OfficeData = {
     verdict: string;
     proposal: string;
   }[];
-  actions: { id: string; body: string; status: string; recipient: string; channel: string; reason: string }[];
+  actions: {
+    eligible?: boolean;
+    id: string;
+    body: string;
+    status: string;
+    recipient: string;
+    channel: string;
+    reason: string;
+  }[];
   checks: { name: string; checked: string; next_run: string; result: string }[];
   events: { id: number; company: string; actor: string; action: string; detail: string; created: string }[];
   messages: { id: number; role: number; question: string; answer: string }[];
@@ -438,6 +446,21 @@ export function Office() {
                           {i}
                         </p>
                       ))}
+                      {c.decision === 'review' && !c.assessment?.issues.length && (
+                        <Button
+                          onClick={() =>
+                            crmDraft({
+                              name: c.company,
+                              kind: 'deal',
+                              title: ('Opportunità · ' + c.company).slice(0, 240),
+                              body: c.proposal,
+                              id: c.id,
+                            })
+                          }
+                        >
+                          Prepara trattativa in Eco CRM
+                        </Button>
+                      )}
                       {c.decision === 'review' && (
                         <form
                           className="grid gap-2"
@@ -450,13 +473,26 @@ export function Office() {
                             });
                           }}
                         >
-                          <select name="channel" className="field">
+                          <select
+                            name="channel"
+                            className="field"
+                            onChange={(e) => {
+                              const field = e.currentTarget.form?.elements.namedItem('body');
+                              if (
+                                field instanceof HTMLTextAreaElement &&
+                                field.value === c.proposal &&
+                                e.target.value !== 'task'
+                              )
+                                field.value = '';
+                            }}
+                          >
                             <option value="task">Task CRM</option>
                             <option value="email">Email</option>
                             <option value="whatsapp">WhatsApp</option>
                             <option value="calendar">Appuntamento</option>
                           </select>
                           <input
+                            defaultValue={c.company.slice(0, 180)}
                             name="recipient"
                             required
                             className="field"
@@ -523,7 +559,33 @@ export function Office() {
                       {a.channel} · {a.recipient}
                     </strong>
                     <p className="whitespace-pre-wrap">{a.body}</p>
-                    {a.channel === 'task' && a.status === 'approved' && (
+                    {a.status === 'approved' && a.eligible === false && (
+                      <p>Pratica non più disponibile o scaduta. Rivedi l’opportunità.</p>
+                    )}
+                    {a.status === 'approved' &&
+                      a.eligible &&
+                      ['email', 'whatsapp', 'calendar'].includes(a.channel) && (
+                        <Button
+                          onClick={() =>
+                            crmDraft({
+                              id: a.id,
+                              name: a.recipient,
+                              kind:
+                                a.channel === 'email'
+                                  ? 'compose'
+                                  : a.channel === 'calendar'
+                                    ? 'calendar'
+                                    : 'whatsapp',
+                              title: '',
+                              body: a.body,
+                            })
+                          }
+                        >
+                          Controlla destinatario e prepara{' '}
+                          {a.channel === 'calendar' ? 'appuntamento' : a.channel}
+                        </Button>
+                      )}
+                    {a.channel === 'task' && a.eligible !== false && a.status === 'approved' && (
                       <Button onClick={() => crmDraft({ id: a.id, name: a.recipient, body: a.body })}>
                         Prepara task in Eco CRM
                       </Button>
@@ -590,6 +652,9 @@ export function Office() {
                       {r.pending} da fare · Prima scadenza {r.next_due || 'da definire'} · Ultima attività
                       aggiornata {r.last_activity || 'non disponibile'}
                     </p>
+                    <Button onClick={() => crmDraft({ name: r.title, contact: r, kind: 'manage' })}>
+                      Gestisci follow-up
+                    </Button>
                     <Button onClick={() => crmDraft({ name: r.title, contact: r })}>
                       Prepara proposta CRM
                     </Button>
@@ -688,7 +753,8 @@ export function Office() {
                 ['Internet', 'GLEIF, TED, Indice PA e Google News'],
                 ['Brave Search', data.brave ? 'Configurato' : 'Chiave API mancante'],
                 ['Proposte CRM', 'Conferma personale in Eco CRM'],
-                ['Email, WhatsApp, calendario', 'Solo bozze · nessun invio'],
+                ['Email e WhatsApp', 'Bozze nelle app · invio manuale'],
+                ['Google Calendar', 'Conferma in Eco CRM · richiede calendario collegato'],
               ].map(([key, v]) => (
                 <div key={key} className={card}>
                   <strong>{key}</strong>

@@ -37,12 +37,14 @@ export const COMMERCIAL_TOOLS = [
     name: 'commercial_crm_prepare',
     description: 'Crea solo una bozza interna in Commerciale → Eco CRM. Per ogni modifica serve la conferma personale nel CRM. Nessun invio, nessuna scrittura CRM. Usa ID e nome esatti da commercial_search con source=crm, salvo nuovo contatto.',
     inputSchema: obj({
-      kind: str('Operazione proposta', { enum: ['task','followup','note','contact','email','phone'] }),
+      kind: str('compose prepara email, email modifica indirizzo, phone modifica telefono, whatsapp prepara messaggio, calendar prepara evento, deal apre trattativa, manage apre gestione follow-up nel CRM. Nessun invio.', { enum: ['task','followup','note','contact','email','phone','compose','whatsapp','deal','calendar','manage'] }),
       name: str('Nome esatto del contatto o nome nuovo', { maxLength: 160 }),
       contactId: str('UUID del contatto obbligatorio salvo nuovo contatto', { format: 'uuid' }),
-      title: str('Titolo oppure nuovo valore email/telefono. Omettere per nuovo contatto.', {maxLength:240}),
-      body: str('Testo semplice, omettere per email e telefono', {maxLength:3000}),
-      due: str('Data ISO per task e follow-up, obbligatoria per follow-up', {format:'date'}),
+      title: str('Titolo oppure nuovo valore email/telefono. Oggetto per compose. Omettere per contact, whatsapp e manage.', {maxLength:240}),
+      body: str('Testo semplice, obbligatorio per compose/whatsapp. Omettere per email, phone e manage', {maxLength:3000}),
+      due: str('Data ISO obbligatoria per calendar e followup, facoltativa per task', {format:'date'}),
+      start: str('Ora iniziale HH:mm in Italia per calendar'),
+      end: str('Ora finale HH:mm in Italia per calendar'),
       priority: str('Priorità', {enum:['Bassa','Media','Alta','Urgente']}),
       type: str('Tipo nuovo contatto', {enum:['Azienda','Persona']}),
     }, ['kind','name']),
@@ -364,7 +366,7 @@ const officeAction = <T = { detail?: string }>(caller: Caller, body: Record<stri
   callCommercial<T>('/api/commercial/office', caller, { body, timeoutMs: 95_000 });
 
 export function crmDraftAction(args: Record<string,unknown>) {
-  const allowed=['kind','name','contactId','title','body','due','priority','type'];
+  const allowed=['kind','name','contactId','title','body','due','priority','type','start','end'];
   if(Object.keys(args).some(k=>!allowed.includes(k))) throw Error('Sono ammesse solo bozze senza conferma');
   return {...args,action:'draftCrm'};
 }
