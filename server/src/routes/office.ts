@@ -1,3 +1,4 @@
+import { resultInputs, recordOutcome, results } from '../orchestrator/results.js';
 import { recall, teamInputs, teamAction, teamData } from '../orchestrator/team.js';
 import { summary, directive } from '../orchestrator/srr.js';
 import {
@@ -22,6 +23,8 @@ export const office = Router();
 const id = z.string().uuid();
 const input = z.discriminatedUnion('action', [
   ...teamInputs,
+  ...resultInputs,
+  z.object({ action: z.literal('resultCases'), q: z.string().trim().max(180) }).strict(),
   z.object({ action: z.literal('crmCard'), id }).strict(),
   z.object({ action: z.literal('archiveCrm'), id }).strict(),
   z
@@ -186,6 +189,39 @@ office.post('/', async (req, res) => {
     res
       .status(409)
       .json({ error: 'Stato cambiato, azione duplicata o pratica non idonea. Aggiorna la vista.' });
+  if (p.action === 'resultCases') {
+    try {
+      const data = await db.query(
+        `WITH latest AS (SELECT DISTINCT ON (lineage) lineage,id,company,notice,award,created,decision FROM commercial_cases WHERE step=5 ORDER BY lineage,created DESC)
+      SELECT c.id,c.company,c.notice,c.award,c.created,c.decision,o.stage,o.amount,o.revision,o.reason,o.recorded FROM latest c LEFT JOIN sales_latest o USING(lineage)
+      WHERE strpos(lower(c.company),lower($1))>0 OR c.id::text=$1 OR c.notice=$1 OR c.award=$1
+      ORDER BY o.recorded DESC NULLS LAST,c.created DESC LIMIT 50`,
+        [p.q],
+      );
+      return res.json(data.rows);
+    } catch {
+      return res.status(503).json({ error: 'Ricerca non disponibile.' });
+    }
+  }
+  if (p.action === 'results') {
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const report = await results(client, p.days);
+      const history = (
+        await client.query(
+          "SELECT created,summary->'suggestions' AS suggestions,summary->'conversion' AS conversion FROM sales_reports ORDER BY created DESC LIMIT 8",
+        )
+      ).rows;
+      await client.query('COMMIT');
+      return res.json({ ...report, history });
+    } catch {
+      await client.query('ROLLBACK');
+      return res.status(503).json({ error: 'Rapporto non disponibile.' });
+    } finally {
+      client.release();
+    }
+  }
   if (p.action === 'crmCard' || (p.action === 'draftCrm' && p.kind !== 'contact')) {
     const target = p.action === 'crmCard' ? p.id : p.contactId;
     if (!target) return res.status(400).json({ error: 'Seleziona un contatto tramite ID.' });
@@ -316,7 +352,11 @@ office.post('/', async (req, res) => {
       if (!lock.rowCount) return conflict();
     }
     let draftId: string | undefined;
-    if (p.action === 'draftCrm') {
+    if (p.action === 'outcome') {
+      if (!(await recordOutcome(client, p, actor))) return conflict();
+      caseId = p.id;
+      detail = 'Esito interno · ' + p.stage + ' · revisione ' + (p.revision + 1);
+    } else if (p.action === 'draftCrm') {
       const { action, ...draft } = p;
       draftId = (
         await client.query('INSERT INTO sales_crm_drafts(actor,draft) VALUES($1,$2) RETURNING id', [
@@ -384,7 +424,7 @@ office.post('/', async (req, res) => {
     } else if (p.action === 'review') {
       caseId = p.id;
       const r = await client.query(
-        `UPDATE commercial_cases SET decision=$2,feedback=$3,weekly=($2='monitor'),due=now()+interval '7 days',updated=now() WHERE id=$1 AND step=5 AND decision NOT IN ('archive','rework') RETURNING company,evidence,notice,sources,award`,
+        `UPDATE commercial_cases SET decision=$2,feedback=$3,weekly=($2='monitor'),due=now()+interval '7 days',updated=now() WHERE id=$1 AND step=5 AND decision NOT IN ('archive','rework') RETURNING company,evidence,notice,sources,award,lineage`,
         [p.id, p.decision, p.reason],
       );
       if (!r.rowCount) return conflict();
@@ -394,7 +434,7 @@ office.post('/', async (req, res) => {
       );
       if (p.decision === 'rework') {
         const next = await client.query(
-          'INSERT INTO commercial_cases(company,evidence,feedback,priority,notice,sources,award) VALUES ($1,$2,$3,3,$4,$5,$6) ON CONFLICT DO NOTHING',
+          'INSERT INTO commercial_cases(company,evidence,feedback,priority,notice,sources,award,lineage) VALUES ($1,$2,$3,3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',
           [
             r.rows[0].company,
             r.rows[0].evidence,
@@ -402,6 +442,7 @@ office.post('/', async (req, res) => {
             r.rows[0].notice,
             JSON.stringify(r.rows[0].notice || r.rows[0].award ? r.rows[0].sources.slice(0, 1) : []),
             r.rows[0].award,
+            r.rows[0].lineage,
           ],
         );
         if (!next.rowCount) return conflict();

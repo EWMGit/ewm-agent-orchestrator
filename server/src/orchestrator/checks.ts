@@ -1,3 +1,4 @@
+import { results } from './results.js';
 import type { PoolClient } from 'pg';
 import { createHash } from 'node:crypto';
 import { openFollowups, crmConfigured } from './commercialSources.js';
@@ -92,23 +93,10 @@ export async function officeCheck(
       expired.rowCount +
       ' ritirate per termine · gare in coda entro 7 giorni: ' +
       (soon.rows.map((n) => n.code).join(', ') || 'nessuna');
-  } else {
-    const { rows } = await db.query(
-      `SELECT CASE WHEN notice IS NULL THEN 'Aziende' ELSE 'Gare TED' END AS source,count(*)::int AS total,count(*) FILTER(WHERE decision='review')::int AS ready,count(*) FILTER(WHERE decision='blocked')::int AS blocked FROM commercial_cases WHERE created>=now()-interval '7 days' GROUP BY 1 ORDER BY ready DESC`,
-    );
-    result =
-      rows
-        .map(
-          (r) =>
-            r.source + ' · ' + r.total + ' pratiche, ' + r.ready + ' da valutare, ' + r.blocked + ' bloccate',
-        )
-        .join('\n') +
-      '\n' +
-      (rows.some((r) => r.blocked > r.ready)
-        ? 'Riesaminare le fonti delle pratiche bloccate prima di ampliare il territorio.'
-        : rows[0]?.ready
-          ? 'Dare priorità alle proposte da valutare di ' + rows[0].source
-          : 'Rivedere la direttiva e la copertura territoriale se non emergono opportunità.');
+  } else if (job.name === 'Strategia') {
+    const snapshot = await results(db, 30);
+    await db.query('INSERT INTO sales_reports(summary) VALUES($1)', [snapshot]);
+    result = snapshot.suggestions.join('\n');
   }
   await db.query(
     "UPDATE sales_checks SET checked=now(),next_run=now()+minutes*interval '1 minute',result=$2,history=$3 WHERE name=$1",

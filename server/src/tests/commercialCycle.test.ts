@@ -256,6 +256,33 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
             x.notice === '3-2026' && x.modules.includes('RFID') && x.edition === state.catalogue.edition,
         ),
       );
+      const outcome = {
+        action: 'outcome',
+        id: state.cases[0].id,
+        revision: 0,
+        stage: 'won',
+        amount: 1250.5,
+        reason: 'Verifica isolata',
+      };
+      const report = async () =>
+        (await (
+          await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'results', days: 30 }),
+          })
+        ).json()) as any;
+      assert.equal((await report()).conversion, null);
+      assert.equal(await post(outcome), 200);
+      assert.equal(await post(outcome), 409);
+      const measured = await report();
+      assert.equal(measured.conversion, 100);
+      assert.equal(measured.outcomes[0].value, 1250.5);
+      assert.equal(measured.history.length, 1);
+      assert.equal(await post({ ...outcome, revision: 1, stage: 'lost' }), 200);
+      assert.equal((await report()).conversion, 0);
+      assert.equal(await post({ ...outcome, revision: 2, stage: 'reset' }), 200);
+      assert.equal((await report()).conversion, null);
       assert.equal(state.actions.length, 1);
       const approve = { action: 'decide', approve: true, id: state.actions[0].id, reason: 'Solo prova' };
       assert.equal(await post(approve), 200);

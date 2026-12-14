@@ -37,6 +37,7 @@ export const roles = [
 ];
 type Source = { title: string; url: string; description: string };
 type Case = {
+  lineage?: string;
   notice?: string;
   award?: string;
   context?: any;
@@ -254,7 +255,7 @@ export async function commercialStep(report: (role: string) => void, tools = ser
       if (item.step === 5) {
         await client.query('UPDATE commercial_cases SET weekly=false WHERE id=$1', [item.id]);
         await client.query(
-          `INSERT INTO commercial_cases(company,evidence,weekly,notice,sources,feedback,award) VALUES ($1,$2,true,$3,$4,$5,$6)`,
+          `INSERT INTO commercial_cases(company,evidence,weekly,notice,sources,feedback,award,lineage) VALUES ($1,$2,true,$3,$4,$5,$6,$7)`,
           [
             item.company,
             item.evidence,
@@ -262,6 +263,7 @@ export async function commercialStep(report: (role: string) => void, tools = ser
             JSON.stringify(item.notice || item.award ? item.sources.slice(0, 1) : []),
             item.feedback,
             item.award,
+            item.lineage,
           ],
         );
       } else {
@@ -384,10 +386,20 @@ export async function commercialStep(report: (role: string) => void, tools = ser
             note =
               'Nessun capitolato fornito. Requisiti, scadenze e compatibilità EWM da verificare su documenti ufficiali.';
           } else if (item.step !== 3 || crm !== missingCrm) {
+            const previous = (
+              await client.query(
+                "SELECT stage,left(reason,200) AS riscontro FROM sales_latest WHERE lineage=$1 AND stage<>'reset'",
+                [item.lineage],
+              )
+            ).rows[0];
             const messages = promptFor(
               {
                 ...item,
-                context: { ...item.context, memoria: await recall(client, item.company, item.step) },
+                context: {
+                  ...item.context,
+                  esitoConfermato: previous,
+                  memoria: await recall(client, item.company, item.step),
+                },
               },
               crm,
             );
@@ -428,7 +440,13 @@ export async function commercialStep(report: (role: string) => void, tools = ser
                 "INSERT INTO sales_actions(case_id,channel,recipient,body) VALUES($1,'task',$2,$3) ON CONFLICT DO NOTHING",
                 [item.id, item.company, item.notes[3].split('\n').slice(1).join(' ').slice(0, 500)],
               );
-            const outreach = outreachDraft(topic(item), review.score, review.issues, item.notice);
+            const existing = await client.query(
+              "SELECT 1 FROM sales_latest WHERE lineage=$1 AND stage NOT IN ('reset','qualified')",
+              [item.lineage],
+            );
+            const outreach = existing.rowCount
+              ? null
+              : outreachDraft(topic(item), review.score, review.issues, item.notice);
             if (outreach)
               await client.query(
                 "INSERT INTO sales_actions(case_id,channel,recipient,body) VALUES($1,'email',$2,$3) ON CONFLICT DO NOTHING",
