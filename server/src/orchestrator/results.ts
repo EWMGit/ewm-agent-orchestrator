@@ -1,3 +1,4 @@
+import {getCapacity} from './capacity.js';
 import os from 'node:os';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -141,6 +142,7 @@ export async function results(db: PoolClient, days: number) {
     round(avg(duration_ms) FILTER(WHERE step=5)/1000,1)::float AS mean_seconds
     FROM sales_replay GROUP BY sample ORDER BY sample DESC`)).rows;
   return {
+    capacity:getCapacity(),
     historicalReplay: comparison,
     localModels: (await db.query(`SELECT model_used AS model, count(*)::int AS runs,
       round(avg(tokens_per_sec)::numeric,2)::float AS tokens_per_second,

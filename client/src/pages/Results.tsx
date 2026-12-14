@@ -33,6 +33,10 @@ type Period = {
   tenders: number;
 };
 type Report = {
+  capacity?:{model:string;cpu:string;logical:number;context:number;ramMiB:number;diskMiB:number;checked:string;
+    installed:{name:string;mib:number;quantization:string}[]; running:{name:string;mib:number;vramMiB:number}[]};
+  localModels?:{model:string;runs:number;tokens_per_second:number|null}[];
+  historicalReplay?:{sample:string;total:number;completed:number;failed:number;clean:number;flagged:number}[];
   at: string;
   days: number;
   current: Period | null;
@@ -70,7 +74,7 @@ const euro = (n: number | null) =>
   n === null ? '—' : n.toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
 const date = (v: string) => new Date(v).toLocaleString('it-IT', { timeZone: 'Europe/Rome' });
 const pct = (n: number | null) => (n === null ? '—' : n.toLocaleString('it-IT') + '%');
-const rate = (p: Period | null) => (p?.finished ? pct(Math.round((1000 * p.clean) / p.finished) / 10) : '—');
+const rate = (p: Period | null) => p && p.clean+p.flagged ? pct(Math.round(1000*p.clean/(p.clean+p.flagged))/10) : '—';
 function Stat({ name, value, sub }: { name: string; value: string | number; sub: string }) {
   return (
     <div className={box}>
@@ -177,7 +181,7 @@ export function Results({ act, busy }: { act: Act; busy: boolean }) {
               sub={priced + ' importi su ' + open.reduce((n, x) => n + x.n, 0) + ' aperte'}
             />
             <Stat
-              name="Senza rilievi"
+              name="Senza rilievi sulle valutate"
               value={rate(r.current)}
               sub={'Periodo precedente · ' + rate(r.previous)}
             />
@@ -361,7 +365,24 @@ export function Results({ act, busy }: { act: Act; busy: boolean }) {
             </div>
           </div>
           <div className={box}>
+            {!!r.historicalReplay?.length && <div>
+              <strong>Riesame del 14 dicembre · confronto sulle stesse fonti</strong>
+              {r.historicalReplay.map(x=><p key={x.sample}>
+                {x.sample==='review'?'Pratiche inizialmente bloccate':'Controlli inizialmente senza rilievi'} ·
+                {' '}{x.completed}/{x.total} concluse · {x.clean} senza rilievi · {x.flagged} con rilievi · {x.failed} errori
+              </p>)}
+              <small>Il riesame storico non autorizza contatti e non aggiorna le schede originali.</small>
+            </div>}
             <strong>Prestazioni del nodo</strong>
+            {r.capacity && <details>
+              <summary>IA locale · {r.capacity.model} · {r.capacity.context} token</summary>
+              <p>{r.capacity.cpu} · {r.capacity.logical} processori logici visibili</p>
+              <p>Memoria disponibile {r.capacity.ramMiB} MiB · Disco disponibile nel container {r.capacity.diskMiB} MiB</p>
+              {r.capacity.installed.map(x=><p key={x.name}>{x.name} · {x.mib} MiB · {x.quantization}</p>)}
+              {r.capacity.running.map(x=><p key={x.name}>In memoria · {x.name} · {x.mib} MiB · {x.vramMiB} MiB su GPU</p>)}
+              {r.localModels?.map(x=><p key={x.model}>{x.model} · ultimi 7 giorni · {x.runs} esecuzioni · {x.tokens_per_second??'—'} token/s</p>)}
+              <small>Ultima lettura {date(r.capacity.checked)}</small>
+            </details>}
             <p>
               {r.host.cores} CPU disponibili · Carico 1 min {r.host.load} · RAM libera {r.host.free} /{' '}
               {r.host.total} MiB · Processo {r.host.rss} MiB

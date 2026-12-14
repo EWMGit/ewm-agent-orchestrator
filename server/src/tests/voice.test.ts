@@ -20,3 +20,10 @@ test('rilascio del servizio dopo errori e rifiuto di audio simultanei',async()=>
     return Response.json({text:'ok'});
   });
 });
+import {canRunVoice} from '../orchestrator/capacity.js';
+test('la capacità audio va misurata con il modello già in memoria',()=>{
+  const ready={ramMiB:5120,diskMiB:12288,logical:4,loaded:true};
+  assert.ok(canRunVoice(ready));
+  for (const limit of [{ramMiB:5119},{diskMiB:12287},{logical:3},{loaded:false}])
+    assert.equal(canRunVoice({...ready,...limit}),false);
+});
