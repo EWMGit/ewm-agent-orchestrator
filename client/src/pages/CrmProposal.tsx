@@ -9,7 +9,18 @@ type Contact = {
   company?: string;
   status?: string;
 };
-export type Seed = { name: string; contact?: Contact; body?: string; id?: string };
+export type Seed = {
+  name: string;
+  kind?: keyof typeof kinds;
+  title?: string;
+  contactId?: string;
+  priority?: string;
+  due?: string;
+  type?: string;
+  contact?: Contact;
+  body?: string;
+  id?: string;
+};
 const kinds = {
   task: 'Task',
   followup: 'Follow-up',
@@ -22,13 +33,17 @@ export function CrmProposal({ seed }: { seed: Seed }) {
   const [id] = useState(() => seed.id || crypto.randomUUID());
   const [query, search] = useState(seed.name.slice(0, 160)),
     [results, list] = useState<Contact[]>(),
-    [contact, choose] = useState(seed.contact);
-  const [kind, pick] = useState<keyof typeof kinds>('task'),
-    [title, label] = useState(seed.name ? ('Verifica commerciale · ' + seed.name).slice(0, 240) : ''),
+    [contact, choose] = useState(
+      seed.contact ?? (seed.contactId ? { id: seed.contactId, title: seed.name } : undefined),
+    );
+  const [kind, pick] = useState<keyof typeof kinds>(seed.kind ?? 'task'),
+    [title, label] = useState(
+      seed.title ?? (seed.name ? ('Verifica commerciale · ' + seed.name).slice(0, 240) : ''),
+    ),
     [body, write] = useState(seed.body?.slice(0, 3000) || '');
-  const [priority, rank] = useState('Media'),
-    [due, schedule] = useState(''),
-    [type, group] = useState('Azienda'),
+  const [priority, rank] = useState(seed.priority ?? 'Media'),
+    [due, schedule] = useState(seed.due ?? ''),
+    [type, group] = useState(seed.type ?? 'Azienda'),
     [busy, wait] = useState(false),
     [error, fail] = useState('');
   const adding = kind === 'contact',
@@ -124,7 +139,7 @@ export function CrmProposal({ seed }: { seed: Seed }) {
           <small>{contact.id}</small>
         </div>
       )}
-      {(contact || results) && (
+      {(contact || results || adding) && (
         <form
           method="post"
           target="_blank"

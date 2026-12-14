@@ -25,7 +25,53 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 });
 const limitProp = { type: 'integer', minimum: 1, maximum: 100, description: 'Max risultati (default 20)' };
 
+const uuid = str('Identificativo UUID', { format: 'uuid' });
+const teamScopes = ['azienda', 'ruolo', 'cliente', 'strategia'];
 export const COMMERCIAL_TOOLS = [
+  {
+    name: 'commercial_crm_card',
+    description: 'Legge la scheda Eco CRM per ID da commercial_search con source=crm, ultima attività e follow-up aperti. Sola lettura.',
+    inputSchema: obj({ id: uuid }, ['id']),
+  },
+  {
+    name: 'commercial_crm_prepare',
+    description: 'Crea solo una bozza interna in Commerciale → Eco CRM. Per ogni modifica serve la conferma personale nel CRM. Nessun invio, nessuna scrittura CRM. Usa ID e nome esatti da commercial_search con source=crm, salvo nuovo contatto.',
+    inputSchema: obj({
+      kind: str('Operazione proposta', { enum: ['task','followup','note','contact','email','phone'] }),
+      name: str('Nome esatto del contatto o nome nuovo', { maxLength: 160 }),
+      contactId: str('UUID del contatto obbligatorio salvo nuovo contatto', { format: 'uuid' }),
+      title: str('Titolo oppure nuovo valore email/telefono. Omettere per nuovo contatto.', {maxLength:240}),
+      body: str('Testo semplice, omettere per email e telefono', {maxLength:3000}),
+      due: str('Data ISO per task e follow-up, obbligatoria per follow-up', {format:'date'}),
+      priority: str('Priorità', {enum:['Bassa','Media','Alta','Urgente']}),
+      type: str('Tipo nuovo contatto', {enum:['Azienda','Persona']}),
+    }, ['kind','name']),
+  },
+  {
+    name: 'commercial_crm_drafts',
+    description: 'Bozze interne attive per Eco CRM. Lo stato di salvataggio va verificato nel CRM. Indica id per il testo.',
+    inputSchema: obj({id:uuid,limit:limitProp}),
+  },
+  {
+    name: 'commercial_team_assign',
+    description: 'Assegna un incarico interno con passaggi fra ruoli e verifica finale. La ricerca SRR attiva mantiene la precedenza.',
+    inputSchema: obj({instruction:str('Obiettivo e risultato atteso',{minLength:5,maxLength:1000}),company:str('Ragione sociale esatta'),specialist:str('Specialista oppure selezione automatica',{enum:['auto','ricerca','tecnico_gare','crm']})},['instruction']),
+  },
+  {
+    name: 'commercial_team_tasks',
+    description: 'Elenca incarichi con versione e percorso. Per leggere i contributi passa id. Include gli ultimi 25 incarichi chiusi o annullati.',
+    inputSchema: obj({id:uuid,state:str('Stato',{enum:['queued','review','done','blocked','cancelled']}),limit:limitProp}),
+  },
+  {
+    name: 'commercial_team_resolve',
+    description: 'Su richiesta esplicita, rimanda un incarico in revisione con feedback, riprova, chiudi o annulla. Nessuna conferma CRM.',
+    inputSchema: obj({id:uuid,version:{type:'integer',minimum:0},choice:str('Azione',{enum:['revise','retry','done','cancelled']}),feedback:str('Obbligatorio per revise',{maxLength:500})},['id','version','choice']),
+  },
+  {
+    name: 'commercial_memory_search',
+    description: 'Cerca nelle note commerciali confermate. Sola lettura. Conferma e archiviazione delle note restano nel pannello.',
+    inputSchema: obj({q:str('Testo o azienda'),scope:str('Ambito',{enum:teamScopes}),limit:limitProp}),
+  },
   {
     name: 'commercial_overview',
     description:
@@ -266,6 +312,11 @@ export async function callCommercial<T>(path: string, caller: Caller, opts: Call
 
 // --- Tipi minimi dei dati restituiti dal nodo (vedi client/src/pages/Office.tsx) ---
 type Office = {
+  team?: {
+    tasks: {id:string;state:string;route:number[];step:number;history:unknown[];version:number;instruction:string}[];
+    memory: {id:string;scope:string;role:number|null;company:string;body:string}[];
+  };
+  crmDrafts?: {id:string;created:string;draft:{kind:string;name:string;title:string;body:string}}[];
   srr?: { active: boolean; finished: string | null; next?: string; done: number; total: number; directive: string; markdown: string; failures: number };
   catalogue?: { edition: string; products: Record<string, unknown>[] };
   awards: { code: string; title: string; buyer: string; published: string; winners: string[]; queued: string[]; cigs: string[]; anac_link?: string; contacts: null | Record<string, string[]> }[];
@@ -312,11 +363,48 @@ const office = (caller: Caller) => callCommercial<Office>('/api/commercial/offic
 const officeAction = <T = { detail?: string }>(caller: Caller, body: Record<string, unknown>) =>
   callCommercial<T>('/api/commercial/office', caller, { body, timeoutMs: 95_000 });
 
+export function crmDraftAction(args: Record<string,unknown>) {
+  const allowed=['kind','name','contactId','title','body','due','priority','type'];
+  if(Object.keys(args).some(k=>!allowed.includes(k))) throw Error('Sono ammesse solo bozze senza conferma');
+  return {...args,action:'draftCrm'};
+}
+
 export async function executeCommercialTool(name: string, args: Record<string, unknown>, caller: Caller): Promise<unknown> {
   switch (name) {
+    case 'commercial_crm_card':
+      return officeAction(caller,{action:'crmCard',id:args.id});
+    case 'commercial_crm_prepare':
+      return officeAction(caller,crmDraftAction(args));
+    case 'commercial_crm_drafts': {
+      const drafts=(await office(caller)).crmDrafts;
+      if (!drafts) throw Error('Bozze CRM non disponibili sul nodo');
+      if(args.id) return drafts.find(x=>x.id===args.id)??{error:'Bozza assente o archiviata'};
+      return drafts.slice(0,limitOf(args)).map(({id,created,draft})=>({id,created,kind:draft.kind,name:draft.name}));
+    }
+    case 'commercial_team_assign': {
+      const specialist = !args.specialist || args.specialist==='auto' ? 0 : roleIndex(args.specialist);
+      if(specialist===4) throw Error('Il verificatore è già incluso');
+      return officeAction(caller,{action:'assign',instruction:args.instruction,company:args.company,specialist});
+    }
+    case 'commercial_team_resolve':
+      return officeAction(caller,{action:'resolve',id:args.id,version:args.version,choice:args.choice,feedback:args.feedback});
+    case 'commercial_team_tasks': {
+      const team=(await office(caller)).team;
+      if(!team) throw Error('Incarichi non disponibili sul nodo');
+      if(args.id) return team.tasks.find(t=>t.id===args.id)??{error:'Incarico non trovato'};
+      return team.tasks.filter(t=>!args.state||args.state===t.state).slice(0,limitOf(args)).map(({history,route,...t})=>({...t,route:route.map(i=>ROLE_NAMES[i]),contributions:history.length}));
+    }
+    case 'commercial_memory_search': {
+      const team=(await office(caller)).team;
+      if(!team) throw Error('Memoria non disponibile sul nodo');
+      return team.memory.filter(m=>(!args.scope||m.scope===args.scope)&&matches(textOf(args.q),m.company,m.body)).slice(0,limitOf(args)).map(m=>({...m,role:m.role===null?null:ROLE_NAMES[m.role]}));
+    }
     case 'commercial_overview': {
       const d = await office(caller);
       return {
+        team_tasks: d.team?.tasks.filter(t=>['queued','review','blocked'].includes(t.state)).length,
+        crm_drafts: d.crmDrafts?.length,
+        crm_policy: 'Solo lettura e bozze. Conferma personale in Eco CRM.',
         directive: d.settings.goal,
         territory: d.settings.territory || null,
         scan: { status: d.settings.scan_status, next: d.settings.next_scan, awards: d.settings.awards_status },

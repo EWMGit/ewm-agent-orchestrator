@@ -195,7 +195,7 @@ function renderAuthorizeHtml(params: {
 <body>
   <div class="card">
     <h1>Autorizza EWM Agent Orchestrator</h1>
-    <p>Accedi con le tue credenziali admin di <strong>agents.ecowastemanagement.it</strong> per collegare il plugin MCP (riepiloghi/finding, direttive/triage/pausa e ufficio commerciale: domande ai ruoli AI, opportunita, gare, bozze interne).</p>
+    <p>Accedi con le tue credenziali admin di <strong>agents.ecowastemanagement.it</strong> per collegare il plugin MCP (riepiloghi/finding, direttive/triage/pausa e ufficio commerciale: domande ai ruoli AI, opportunita, gare, incarichi, memoria in lettura e bozze Eco CRM con conferma personale nel CRM).</p>
     ${params.error ? `<div class="err">${escapeHtml(params.error)}</div>` : ''}
     <form method="POST" action="/oauth/authorize">
       <input type="hidden" name="client_id" value="${escapeHtml(params.clientId)}" />
@@ -639,7 +639,7 @@ mcpRouter.post('/mcp', async (req: Request, res: Response) => {
         result: {
           protocolVersion: '2025-03-26',
           capabilities: { tools: {} },
-          serverInfo: { name: 'ewm-agent-orchestrator', version: '1.1.0' },
+          serverInfo: { name: 'ewm-agent-orchestrator', version: '1.2.0' },
         },
       });
       return;
