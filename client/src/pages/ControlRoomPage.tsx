@@ -80,7 +80,44 @@ export function ControlRoomPage({
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [missions, setMissions] = useState<Mission[]>([]);
   const [selectedMissionId, setSelectedMissionId] = useState('');
+  const [selectedModel, setSelectedModel] = useState('');
+  const [switchingModel, setSwitchingModel] = useState(false);
+  const [modelNotice, setModelNotice] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+
+  useEffect(() => {
+    const active = status?.resources.activeModel;
+    if (active && !selectedModel) {
+      setSelectedModel(active);
+    }
+  }, [status?.resources.activeModel, selectedModel]);
+
+  async function handleSwitchModel(scope: 'both' | 'current') {
+    if (!selectedModel || !status) return;
+    setSwitchingModel(true);
+    setModelNotice(null);
+    try {
+      const isQwenLarge = /35b|32b|30b/i.test(selectedModel);
+      const patch: Record<string, unknown> =
+        scope === 'both'
+          ? { day_model: selectedModel, night_model: selectedModel }
+          : status.resources.profile === 'day'
+            ? { day_model: selectedModel }
+            : { night_model: selectedModel };
+      if (isQwenLarge && status.resources.minFreeRamGb > 12) {
+        patch.min_free_ram_gb = 10;
+      }
+      await api.updateSettings(patch);
+      await onRefresh();
+      setModelNotice(
+        `Modello impostato su ${selectedModel} (${scope === 'both' ? 'Giorno + Notte' : `fascia ${status.resources.profile}`}). Entrera in uso dal prossimo run (o subito premendo Pausa -> Riprendi).`
+      );
+    } catch (err) {
+      setModelNotice(err instanceof Error ? err.message : 'Errore cambio modello');
+    } finally {
+      setSwitchingModel(false);
+    }
+  }
 
   async function loadRunsAndMissions() {
     try {
@@ -196,6 +233,65 @@ export function ControlRoomPage({
             percent={speedPct}
             meterLabel="Velocità dell’ultimo run rispetto al migliore recente"
           />
+        </div>
+
+        {/* Selettore rapido modello LLM in tempo reale */}
+        <div className="group-inset flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="min-w-0">
+            <div className="text-[13px] font-semibold text-label">
+              Modello attivo: <span className="font-mono">{res?.activeModel ?? '–'}</span>
+            </div>
+            <div className="text-[12px] text-label-2">
+              {ollama?.running && ollama.running.length > 0
+                ? `In RAM ora: ${ollama.running[0].name} (${formatBytesGb(ollama.running[0].size)})`
+                : 'Switch in tempo reale tra i modelli scaricati su Ollama (1 solo modello in RAM alla volta).'}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Seleziona modello Ollama"
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value)}
+              className="input min-w-[210px] text-[13px]"
+            >
+              {Array.from(
+                new Set([
+                  ...(ollama?.models.map((m) => m.name) ?? []),
+                  ...(res?.activeModel ? [res.activeModel] : []),
+                  'gemma4:26b',
+                  'qwen4:35b-a3b-q4_K_M',
+                ])
+              ).map((name) => {
+                const info = ollama?.models.find((m) => m.name === name);
+                return (
+                  <option key={name} value={name}>
+                    {name} {info ? `(${formatBytesGb(info.size)})` : '(non scaricato)'}
+                  </option>
+                );
+              })}
+            </select>
+            <Button
+              variant="filled"
+              size="sm"
+              disabled={switchingModel || !selectedModel}
+              onClick={() => void handleSwitchModel('both')}
+            >
+              {switchingModel ? 'Applico…' : 'Usa ora (24h)'}
+            </Button>
+            <Button
+              variant="gray"
+              size="sm"
+              disabled={switchingModel || !selectedModel}
+              onClick={() => void handleSwitchModel('current')}
+            >
+              Solo {res?.profile === 'night' ? 'Notte' : 'Giorno'}
+            </Button>
+          </div>
+
+          {modelNotice && (
+            <div className="w-full text-[12px] text-label-2">{modelNotice}</div>
+          )}
         </div>
 
         {status?.resources.throttleReason && (
