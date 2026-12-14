@@ -1,3 +1,4 @@
+import { discover } from './discovery.js';
 import { getConfig } from '../config.js';
 import { getPool } from '../db/pool.js';
 import { ollamaClient } from '../llm/ollamaClient.js';
@@ -34,7 +35,8 @@ type Case = {
 let busy = false;
 export const commercialBusy = () => busy;
 const missingCrm = 'Eco CRM non configurato, verifica manuale necessaria';
-const manualCheck = 'Verificare la ragione sociale e il codice LEI prima di cercare eventuali duplicati in Eco CRM. Nessun contatto proposto.';
+const manualCheck =
+  'Verificare la ragione sociale e il codice LEI prima di cercare eventuali duplicati in Eco CRM. Nessun contatto proposto.';
 export function validDraft(text: string) {
   return text.trim().length > 0 && !/[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}]/u.test(text);
 }
@@ -104,7 +106,12 @@ export async function commercialStep(report: (role: string) => void, tools = ser
         await client.query<Case>(`SELECT * FROM commercial_cases WHERE due<=now() AND attempts<3
         AND (step<5 OR weekly) ORDER BY due LIMIT 1 FOR UPDATE SKIP LOCKED`)
       ).rows[0];
-      if (!item) return false;
+      if (!item) {
+        if (!(await discover(client, tools.search, report))) return false;
+        await client.query('COMMIT');
+        committed = true;
+        return true;
+      }
       if (item.step === 5) {
         await client.query('UPDATE commercial_cases SET weekly=false WHERE id=$1', [item.id]);
         await client.query(`INSERT INTO commercial_cases(company,evidence,weekly) VALUES ($1,$2,true)`, [
@@ -115,7 +122,7 @@ export async function commercialStep(report: (role: string) => void, tools = ser
         report(roles[item.step][0]);
         let problem = 'Registro GLEIF non raggiungibile';
         try {
-          if (item.step === 1) item.sources = await tools.search(item.company);
+          if (item.step === 1 && !item.sources.length) item.sources = await tools.search(item.company);
           let crm = 'Non consultato';
           if (item.step === 3) {
             problem = 'Eco CRM non raggiungibile';
@@ -128,13 +135,17 @@ export async function commercialStep(report: (role: string) => void, tools = ser
           if (await paused()) return false;
           problem = 'Analisi locale non riuscita';
           let note = manualCheck;
-          if (item.step !== 3 || crm !== missingCrm) {
+          if (item.step === 2 && (!item.evidence || item.evidence.startsWith('Ricerca automatica GLEIF'))) {
+            note =
+              'Nessun capitolato fornito. Requisiti, scadenze e compatibilità EWM da verificare su documenti ufficiali.';
+          } else if (item.step !== 3 || crm !== missingCrm) {
             const messages = promptFor(item, crm);
             note = await tools.infer(messages);
             if (!validDraft(note)) {
               if (await paused()) return false;
               problem = 'Bozza vuota o in lingua inattesa';
-              messages[0].content += ' Scrivi esclusivamente in italiano, con caratteri latini. Usa due frasi brevi.';
+              messages[0].content +=
+                ' Scrivi esclusivamente in italiano, con caratteri latini. Usa due frasi brevi.';
               note = await tools.infer(messages);
               if (!validDraft(note)) throw new Error();
             }

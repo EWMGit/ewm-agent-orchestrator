@@ -96,7 +96,15 @@ commercialRouter.get('/cases', async (_req, res) => {
   const db = getPool();
   const { rows } = await db.query(`SELECT * FROM commercial_cases
     ORDER BY (step<5 OR weekly) DESC, updated DESC LIMIT 100`);
-  res.json({ cases: rows.map(row => ({ ...row, notes: row.notes.map(visibleNote) })), paused: (await db.query('SELECT paused FROM system_settings WHERE id=1')).rows[0].paused });
+  const discovery=(await db.query('SELECT enabled,next_run,outcome FROM commercial_discovery WHERE id=1')).rows[0];
+  res.json({ discovery, cases: rows.map(row => ({ ...row, notes: row.notes.map(visibleNote) })), paused: (await db.query('SELECT paused FROM system_settings WHERE id=1')).rows[0].paused });
+});
+
+commercialRouter.post('/cases/discovery', async (req,res) => {
+  const data=z.object({enabled:z.boolean()}).strict().safeParse(req.body);
+  if(!data.success) return res.sendStatus(400);
+  await getPool().query('UPDATE commercial_discovery SET enabled=$1 WHERE id=1',[data.data.enabled]);
+  res.json({ok:true});
 });
 
 commercialRouter.post('/cases', async (req, res) => {

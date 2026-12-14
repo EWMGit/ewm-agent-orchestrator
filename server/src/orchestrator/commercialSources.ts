@@ -39,12 +39,13 @@ const leiRecords = z.object({
   ),
 });
 
-export async function searchGleif(query: string) {
+export async function searchGleif(query: string, page = 1) {
   const url = new URL('https://api.gleif.org/api/v1/lei-records');
   url.search = new URLSearchParams({
     'filter[entity.legalName]': query,
     'filter[entity.legalAddress.country]': 'IT',
     'page[size]': '8',
+    'page[number]': String(page),
   }).toString();
   const response = await fetch(url, { signal: AbortSignal.timeout(10000), redirect: 'error' });
   if (!response.ok) throw new Error('GLEIF request failed');

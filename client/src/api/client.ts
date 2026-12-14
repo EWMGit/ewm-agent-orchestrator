@@ -58,7 +58,8 @@ export type CommercialCase = {
 };
 
 export const api = {
-  cases: () => request<{paused:boolean; cases:CommercialCase[]}>('/api/commercial/cases'),
+  discovery: (enabled:boolean) => request('/api/commercial/cases/discovery',{method:'POST',body:JSON.stringify({enabled})}),
+  cases: () => request<{discovery?:{ enabled:boolean; next_run:string; outcome:string|null };paused:boolean; cases:CommercialCase[]}>('/api/commercial/cases'),
   addCase: (company:string,evidence:string,weekly:boolean) => request('/api/commercial/cases',{
     method:'POST', body:JSON.stringify({company,evidence,weekly})
   }),

@@ -61,7 +61,7 @@ o invio messaggi.
 
 Il nodo dedicato con `SEED_DEFAULT_MISSION=false` espone la coda nella pagina
 Commerciale. Il comando di avvio e pausa riguarda l'intero Orchestrator del nodo.
-Il ciclo non crea aziende da solo. Aggiungere una ragione sociale pubblica e,
+Con la ricerca autonoma disattivata il ciclo elabora le pratiche inserite. Aggiungere una ragione sociale pubblica e,
 se disponibile, un estratto di capitolato. Solo la ragione sociale viene inviata
 al registro GLEIF. La ricerca riguarda aziende italiane con LEI e non prova
 l'identità del gestore. La consultazione facoltativa del CRM fornisce al
@@ -76,3 +76,12 @@ nel database del pilota. Usare estratti privi di dati personali superflui.
 
 Per il test completo impostare COMMERCIAL_TEST_DATABASE su un database
 PostgreSQL vuoto dedicato e lanciare npm test dalla cartella server.
+
+## Ricerca autonoma facoltativa
+
+Con la ricerca attiva e la coda libera, il nodo interroga GLEIF usando termini
+di settore prefissati, senza trasmettere dati CRM. Cerca fra le prime cinque
+pagine per termine, otto record per pagina, e salva al massimo una pratica
+ogni sei ore. La deduplicazione usa codice LEI e ragione sociale. Un esito
+positivo conferma solo la presenza nel registro. Arrestare la ricerca evita
+nuovi inserimenti e lascia le pratiche già raccolte in coda.

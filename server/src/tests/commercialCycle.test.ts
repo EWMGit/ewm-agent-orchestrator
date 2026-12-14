@@ -6,7 +6,9 @@ if (process.env.COMMERCIAL_TEST_DATABASE)
     SEED_DEFAULT_MISSION: 'false',
     START_PAUSED: 'true',
   });
-const { commercialStep, promptFor, visibleNote, validDraft } = await import('../orchestrator/commercialCycle.js');
+const { commercialStep, promptFor, visibleNote, validDraft } = await import(
+  '../orchestrator/commercialCycle.js'
+);
 import { getPool, runMigrationsAndSeed, closePool } from '../db/pool.js';
 
 test('i dati esterni restano separati dalle istruzioni', () => {
@@ -58,6 +60,26 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
     assert.equal(blocked.attempts, 3);
     assert.doesNotMatch(blocked.error, /redacted/);
     assert.equal(await tick(), false);
+    await db.query('UPDATE commercial_discovery SET enabled=true');
+    const candidate = {
+      title: 'Igiene Urbana Spa',
+      url: 'https://search.gleif.org/#/record/12345678901234567890',
+      description: 'Roma · IT · ACTIVE · LEI 12345678901234567890',
+    };
+    const find = () => commercialStep(() => {}, { ...tools, search: async () => [candidate] });
+    assert.equal(await find(), true);
+    assert.equal(
+      (await db.query('SELECT * FROM commercial_cases WHERE discovered_lei IS NOT NULL')).rowCount,
+      1,
+    );
+    await db.query('UPDATE commercial_cases SET step=5 WHERE discovered_lei IS NOT NULL');
+    assert.equal(await find(), false);
+    await db.query('UPDATE commercial_discovery SET next_run=now(),cursor_no=0');
+    await find();
+    assert.equal(
+      (await db.query('SELECT * FROM commercial_cases WHERE discovered_lei IS NOT NULL')).rowCount,
+      1,
+    );
   } finally {
     await closePool();
   }
@@ -68,6 +90,9 @@ test('esclude le bozze miste anche nello storico e nel contesto del verificatore
   assert.equal(validDraft(mixed), false);
   assert.equal(validDraft('Attività da verificare a Forlì.'), true);
   assert.doesNotMatch(visibleNote(mixed), /登录/);
-  const messages = promptFor({id:'1',company:'Test',evidence:'',notes:[mixed],sources:[],step:4},'');
+  const messages = promptFor(
+    { id: '1', company: 'Test', evidence: '', notes: [mixed], sources: [], step: 4 },
+    '',
+  );
   assert.doesNotMatch(messages[1].content, /登录/);
 });
