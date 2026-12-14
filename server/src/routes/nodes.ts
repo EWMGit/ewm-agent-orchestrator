@@ -51,7 +51,8 @@ nodeProxyRouter.all(/^\/([0-9a-fA-F-]{36})(\/.*)$/, async (req, res) => {
       method: req.method,
       headers,
       body,
-      signal: AbortSignal.timeout(30_000),
+      redirect: 'error',
+      signal: AbortSignal.timeout(subPath === '/api/commercial/brief' ? 95_000 : 30_000),
     });
 
     res.status(upstream.status);

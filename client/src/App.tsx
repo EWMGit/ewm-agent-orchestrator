@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Activity,
+  BriefcaseBusiness,
   Bot,
   Cpu,
   Download,
@@ -14,6 +15,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { api, AUTH_EXPIRED_EVENT, getActiveNodeId, setActiveNodeId } from './api/client';
+import { CommercialPage } from './pages/CommercialPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { ControlRoomPage } from './pages/ControlRoomPage';
 import { FindingsPage } from './pages/FindingsPage';
@@ -28,7 +30,7 @@ type NodeOption = { id: string; name: string; section: string; enabled: boolean 
 import { Banner, Brand, Button, Capsule, stateMeta } from './ui';
 import { useInstallPrompt } from './useInstallPrompt';
 
-type Tab = 'control' | 'orchestrator' | 'findings' | 'agents' | 'missions' | 'nodes' | 'security';
+type Tab = 'commercial' | 'control' | 'orchestrator' | 'findings' | 'agents' | 'missions' | 'nodes' | 'security';
 
 const navItems: Array<{ id: Tab; label: string; short: string; icon: typeof Activity; desktopOnly?: boolean }> = [
   { id: 'control', label: 'Control Room', short: 'Controllo', icon: Activity },
@@ -36,6 +38,7 @@ const navItems: Array<{ id: Tab; label: string; short: string; icon: typeof Acti
   { id: 'findings', label: 'Triage finding', short: 'Finding', icon: ShieldAlert },
   { id: 'agents', label: 'Subagenti', short: 'Agenti', icon: Bot },
   { id: 'missions', label: 'Missioni e limiti', short: 'Missioni', icon: FolderGit2 },
+  { id: 'commercial', label: 'Commerciale', short: 'Commerciale', icon: BriefcaseBusiness },
   { id: 'nodes', label: 'Server & Sezioni', short: 'Server', icon: Server, desktopOnly: true },
   // Su mobile la barra in basso ha 5 posti: Sicurezza si apre dall'icona chiave in alto
   { id: 'security', label: 'Sicurezza', short: 'Sicurezza', icon: KeyRound, desktopOnly: true },
@@ -54,6 +57,7 @@ export function App() {
   const { canInstall, install } = useInstallPrompt();
 
   function selectNode(id: string | null) {
+    setTab(nodes.some(n => n.id === id && n.section === 'commerciale') ? 'commercial' : 'control');
     setActiveNodeId(id);
     setActiveNodeIdState(id);
     setStatus(null);
@@ -170,6 +174,10 @@ export function App() {
     return <LoginPage onLogin={(u) => setUser(u)} />;
   }
 
+  const commercial = nodes.some(n => n.id === activeNodeId && n.enabled && n.section === 'commerciale');
+  const menu = navItems.filter(n => commercial
+    ? ['control', 'commercial', 'nodes', 'security'].includes(n.id)
+    : n.id !== 'commercial');
   const meta = status ? stateMeta[status.state] : null;
 
   return (
@@ -180,7 +188,7 @@ export function App() {
         <div className="sidebar-brand"><Brand /></div>
 
         <nav aria-label="Sezioni" className="sidebar-nav">
-          {navItems.map(({ id, label, icon: Icon }) => (
+          {menu.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
@@ -329,6 +337,7 @@ export function App() {
         {tab === 'findings' && <FindingsPage key={activeNodeId ?? 'local'} />}
         {tab === 'agents' && <AgentsPage key={activeNodeId ?? 'local'} />}
         {tab === 'missions' && <MissionsPage key={activeNodeId ?? 'local'} />}
+        {commercial && tab === 'commercial' && <CommercialPage key={activeNodeId} />}
         {tab === 'nodes' && <NodesPage localStatus={status} />}
         {tab === 'security' && (
           <SecurityPage
@@ -344,7 +353,7 @@ export function App() {
       </main>
 
       <nav aria-label="Sezioni" className="mobile-nav">
-        {navItems.filter((n) => !n.desktopOnly).map(({ id, label, short, icon: Icon }) => (
+        {menu.filter((n) => !n.desktopOnly).map(({ id, label, short, icon: Icon }) => (
           <button
             key={id}
             type="button"
