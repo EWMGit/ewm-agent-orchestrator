@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { getConfig } from '../config.js';
 import { roles, validDraft, commercialBusy } from '../orchestrator/commercialCycle.js';
-import { openFollowups, crmConfigured } from '../orchestrator/commercialSources.js';
+import { crmCard, openFollowups, crmConfigured } from '../orchestrator/commercialSources.js';
 import { pdfText, queueNotice } from '../orchestrator/market.js';
 import { ollamaClient } from '../llm/ollamaClient.js';
 
@@ -22,6 +22,21 @@ export const office = Router();
 const id = z.string().uuid();
 const input = z.discriminatedUnion('action', [
   ...teamInputs,
+  z.object({ action: z.literal('crmCard'), id }).strict(),
+  z.object({ action: z.literal('archiveCrm'), id }).strict(),
+  z
+    .object({
+      action: z.literal('draftCrm'),
+      kind: z.enum(['task', 'followup', 'note', 'contact', 'email', 'phone']),
+      name: z.string().trim().min(1).max(160),
+      contactId: id.optional(),
+      title: z.string().trim().max(240).default(''),
+      body: z.string().trim().max(3000).default(''),
+      due: z.string().date().optional(),
+      priority: z.enum(['Bassa', 'Media', 'Alta', 'Urgente']).default('Media'),
+      type: z.enum(['Azienda', 'Persona']).default('Azienda'),
+    })
+    .strict(),
   z.object({ action: z.literal('srr') }),
   z.object({
     action: z.literal('settings'),
@@ -113,6 +128,11 @@ office.get('/', async (_req, res) => {
     db.query('SELECT name,checked,next_run,result FROM sales_checks ORDER BY minutes'),
   ]);
   res.json({
+    crmDrafts: (
+      await db.query(
+        'SELECT id,draft,created FROM sales_crm_drafts WHERE archived IS NULL ORDER BY created DESC',
+      )
+    ).rows,
     team: await teamData(db),
     srr: summary((await db.query('SELECT * FROM sales_srr WHERE id=1')).rows[0]),
     catalogue: { edition, products },
@@ -144,6 +164,30 @@ office.post('/', async (req, res) => {
     res
       .status(409)
       .json({ error: 'Stato cambiato, azione duplicata o pratica non idonea. Aggiorna la vista.' });
+  if (p.action === 'crmCard' || (p.action === 'draftCrm' && p.kind !== 'contact')) {
+    const target = p.action === 'crmCard' ? p.id : p.contactId;
+    if (!target) return res.status(400).json({ error: 'Seleziona un contatto tramite ID.' });
+    try {
+      const card = await crmCard(target);
+      if (!card || (p.action === 'draftCrm' && p.name !== card.title)) return conflict();
+      if (p.action === 'crmCard') return res.json(card);
+    } catch {
+      return res.status(503).json({ error: 'Lettura Eco CRM non riuscita.' });
+    }
+  }
+  if (
+    p.action === 'draftCrm' &&
+    ((p.kind === 'contact' && !!p.contactId) ||
+      (p.kind !== 'contact' && !p.title) ||
+      (p.kind === 'email' && !z.string().email().safeParse(p.title).success) ||
+      (p.kind === 'phone' && !/^[+()0-9 .-]{4,60}$/.test(p.title)) ||
+      (p.kind === 'followup' && !p.due) ||
+      /^</.test(p.body) ||
+      (p.kind === 'contact' && p.title) ||
+      (['email', 'phone'].includes(p.kind) && p.body) ||
+      (p.due && !['task', 'followup'].includes(p.kind)))
+  )
+    return res.status(400).json({ error: 'Controlla campi, collegamento e scadenza della proposta.' });
   if (p.action === 'intel') {
     const [units, articles] = await Promise.all([
       offices(p.query).catch(() => null),
@@ -245,7 +289,35 @@ office.post('/', async (req, res) => {
       );
       if (!lock.rowCount) return conflict();
     }
-    if (p.action === 'remember' || p.action === 'assign' || p.action === 'retire' || p.action === 'resolve') {
+    let draftId: string | undefined;
+    if (p.action === 'draftCrm') {
+      const { action, ...draft } = p;
+      draftId = (
+        await client.query('INSERT INTO sales_crm_drafts(actor,draft) VALUES($1,$2) RETURNING id', [
+          actor,
+          draft,
+        ])
+      ).rows[0].id;
+      detail =
+        'Bozza interna ' +
+        draftId +
+        ' · apri Commerciale → Eco CRM per la conferma personale. Nessuna modifica applicata.';
+    } else if (p.action === 'archiveCrm') {
+      if (
+        !(
+          await client.query('UPDATE sales_crm_drafts SET archived=now() WHERE id=$1 AND archived IS NULL', [
+            p.id,
+          ])
+        ).rowCount
+      )
+        return conflict();
+      detail = 'Bozza archiviata · ' + p.id;
+    } else if (
+      p.action === 'remember' ||
+      p.action === 'assign' ||
+      p.action === 'retire' ||
+      p.action === 'resolve'
+    ) {
       const saved = await teamAction(client, p, actor);
       if (!saved) return conflict();
       detail = saved;
@@ -334,7 +406,7 @@ office.post('/', async (req, res) => {
     ]);
     await client.query('COMMIT');
     committed = true;
-    return res.json({ ok: true, detail });
+    return res.json({ ok: true, detail, draftId });
   } catch (e) {
     if ((e as any).code === '23505') return conflict();
     return res.status(500).json({ error: 'Operazione non salvata.' });

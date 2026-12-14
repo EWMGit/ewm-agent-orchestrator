@@ -295,6 +295,14 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
       } finally {
         conn.release();
       }
+      const draft = { action: 'draftCrm', kind: 'contact', name: 'Test interna' };
+      assert.equal(await post({ ...draft, confirm: true }), 400);
+      assert.equal(await post({ ...draft, kind: 'task' }), 400);
+      assert.equal(await post(draft), 200);
+      assert.equal(await post(draft), 409);
+      const draftId = (await db.query('SELECT id FROM sales_crm_drafts')).rows[0].id;
+      assert.equal(await post({ action: 'archiveCrm', id: draftId }), 200);
+      assert.equal(await post({ action: 'archiveCrm', id: draftId }), 409);
       const { recall, routeFor } = await import('../orchestrator/team.js');
       assert.deepEqual(routeFor('Ricerca gare e CRM'), [0, 1, 2, 3, 4]);
       assert.equal(

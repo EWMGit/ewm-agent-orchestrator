@@ -119,3 +119,13 @@ export async function openFollowups() {
  WHERE r.pending>0 ORDER BY r.next_due NULLS LAST LIMIT 30`);
   return result.rows;
 }
+
+export async function crmCard(id: string) {
+  if (!(await checkCrmRead())) throw Error('CRM non configurato');
+  const result = await crmPool().query(
+    'SELECT id,kind,title,email,company,status FROM ewm_commercial.contacts WHERE id=$1',
+    [id],
+  );
+  if (!result.rows.length) return null;
+  return { ...result.rows[0], relationship: await relationship(id) };
+}

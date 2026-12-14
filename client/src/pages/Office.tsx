@@ -19,6 +19,7 @@ const sections = [
 ];
 const stamp = (v: string) => new Date(v).toLocaleString('it-IT');
 type OfficeData = {
+  crmDrafts?: { id: string; draft: Seed; created: string }[];
   team?: TeamData;
   srr?: {
     active: boolean;
@@ -158,7 +159,35 @@ export function Office() {
       {data && (
         <Section title={sections[tab]}>
           <div className="space-y-4 p-5 text-sm" key={tab}>
-            {tab === 11 && <CrmProposal seed={seed} />}
+            {tab === 11 && (
+              <>
+                {!!data.crmDrafts?.length && (
+                  <div className={card}>
+                    <strong>Bozze MCP · conferma solo in Eco CRM</strong>
+                    {data.crmDrafts.map((d) => (
+                      <div key={d.id} className="space-y-2">
+                        <p>
+                          {d.draft.name} · {d.draft.kind} · {d.draft.title} · {stamp(d.created)}
+                        </p>
+                        <Button onClick={() => prepare({ ...d.draft, id: d.id })}>Carica bozza</Button>{' '}
+                        <Button
+                          disabled={busy}
+                          onClick={async () => {
+                            if ((await act({ action: 'archiveCrm', id: d.id })) && seed.id === d.id)
+                              prepare({ name: '' });
+                          }}
+                        >
+                          Archivia bozza
+                        </Button>
+                      </div>
+                    ))}
+                    <p>Archivia manualmente dopo la verifica. Lo stato del salvataggio resta in Eco CRM.</p>
+                  </div>
+                )}
+                {seed.id && <Button onClick={() => prepare({ name: '' })}>Nuova proposta</Button>}
+                <CrmProposal key={seed.id ?? 'new'} seed={seed} />
+              </>
+            )}
             {tab === 10 &&
               (data.team ? (
                 <Team
