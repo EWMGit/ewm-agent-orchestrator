@@ -1,3 +1,4 @@
+import { VoiceDraft } from './VoiceDraft';
 import { Results } from './Results';
 import { CrmProposal, type Seed } from './CrmProposal';
 import { useEffect, useState } from 'react';
@@ -58,6 +59,7 @@ function DailyBrief({b, open}: {b: Briefing; open: (tab: number) => void}) {
 }
 type OfficeData = {
   briefing?: Briefing;
+  voice?: boolean;
   crmDrafts?: { id: string; draft: Seed; created: string }[];
   team?: TeamData;
   srr?: {
@@ -707,6 +709,10 @@ export function Office() {
             {tab === 5 && (
               <>
                 <p>Chat interna con memoria per ruolo. Puoi trasferire la domanda in un nuovo incarico.</p>
+                {data.voice && <>
+                  <VoiceDraft disabled={busy || !!draft} insert={setDraft}/>
+                  {draft && <p>Libera il campo della domanda prima di aggiungere un altro vocale.</p>}
+                </>}
                 <select className="field" value={role} onChange={(e) => select(Number(e.target.value))}>
                   {names.map((n, i) => (
                     <option key={i} value={i}>

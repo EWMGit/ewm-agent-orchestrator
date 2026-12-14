@@ -1,3 +1,4 @@
+import { voiceInput, transcript } from '../orchestrator/voice.js';
 import { briefing } from '../orchestrator/briefing.js';
 import { resultInputs, recordOutcome, results } from '../orchestrator/results.js';
 import { recall, teamInputs, teamAction, teamData } from '../orchestrator/team.js';
@@ -23,6 +24,7 @@ import { ollamaClient } from '../llm/ollamaClient.js';
 export const office = Router();
 const id = z.string().uuid();
 const input = z.discriminatedUnion('action', [
+  voiceInput,
   ...teamInputs,
   ...resultInputs,
   z.object({ action: z.literal('resultCases'), q: z.string().trim().max(180) }).strict(),
@@ -154,6 +156,7 @@ office.get('/', async (_req, res) => {
     db.query('SELECT name,checked,next_run,result FROM sales_checks ORDER BY minutes'),
   ]);
   res.json({
+    voice: getConfig().COMMERCIAL_VOICE && _req.user?.uid !== 'hub-proxy',
     briefing: await briefing(db),
     crmDrafts: (
       await db.query(
@@ -191,6 +194,13 @@ office.post('/', async (req, res) => {
     res
       .status(409)
       .json({ error: 'Stato cambiato, azione duplicata o pratica non idonea. Aggiorna la vista.' });
+  if (p.action === 'transcribe') {
+    if (!getConfig().COMMERCIAL_VOICE || req.user!.uid === 'hub-proxy') return res.sendStatus(403);
+    try { return res.json({text: await transcript(p.data)}); }
+    catch {
+      return res.status(422).json({error: 'Trascrizione non disponibile. Controlla audio, durata e servizio locale.'});
+    }
+  }
   if (p.action === 'resultCases') {
     try {
       const data = await db.query(

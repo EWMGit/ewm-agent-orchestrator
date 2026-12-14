@@ -72,6 +72,7 @@ services:
       TZ: ${TZ:-Europe/Rome}
       DATABASE_URL: postgres://${POSTGRES_USER:-orchestrator}:${POSTGRES_PASSWORD:-orchestrator_dev_pass}@postgres:5432/${POSTGRES_DB:-orchestrator}
       OLLAMA_BASE_URL: http://ollama:11434
+      COMMERCIAL_VOICE: ${COMMERCIAL_VOICE:-false}
       COMMERCIAL_CONTEXT: ${COMMERCIAL_CONTEXT:-4096}
       COMMERCIAL_EMBED_MODEL: ${COMMERCIAL_EMBED_MODEL:-}
       COMMERCIAL_REVIEW_MODEL: ${COMMERCIAL_REVIEW_MODEL:-}
@@ -113,6 +114,23 @@ services:
     networks:
       - orchestrator_internal
       - commercial_ingress
+      - speech_private
+
+  voice:
+    profiles: [voice]
+    build: ./voice
+    restart: unless-stopped
+    mem_limit: 3g
+    memswap_limit: 3g
+    cpus: 2.0
+    pids_limit: 80
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    networks:
+      - speech_private
 
   cloudflared:
     image: cloudflare/cloudflared:latest
@@ -134,6 +152,8 @@ volumes:
   orchestrator_workspaces:
 
 networks:
+  speech_private:
+    internal: true
   orchestrator_internal:
     driver: bridge
 
