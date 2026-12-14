@@ -16,6 +16,16 @@ const sections = [
 ];
 const stamp = (v: string) => new Date(v).toLocaleString('it-IT');
 type OfficeData = {
+  srr?: {
+    active: boolean;
+    finished: string | null;
+    next?: string;
+    done: number;
+    total: number;
+    directive: string;
+    markdown: string;
+    failures: number;
+  };
   catalogue?: { edition: string; products: Product[] };
   awards: Award[];
   settings: {
@@ -83,6 +93,17 @@ export function Office() {
   useEffect(() => {
     refresh().catch(() => error('Ufficio non raggiungibile. Verifica il nodo selezionato.'));
   }, []);
+  useEffect(() => {
+    if (!data?.srr?.active) return;
+    const timer = setInterval(() => {
+      if (!document.hidden)
+        void api
+          .office<OfficeData>()
+          .then((x) => set((old) => (old ? { ...old, srr: x.srr } : old)))
+          .catch(() => {});
+    }, 20000);
+    return () => clearInterval(timer);
+  }, [data?.srr?.active]);
   async function act(payload?: Record<string, unknown>) {
     working(true);
     error('');
@@ -126,6 +147,48 @@ export function Office() {
       {data && (
         <Section title={sections[tab]}>
           <div className="space-y-4 p-5 text-sm" key={tab}>
+            {tab === 0 && data.srr && (
+              <div className={card}>
+                <strong>
+                  SRR Sicilia · Governance · {data.srr.done}/{data.srr.total}
+                </strong>
+                <p>
+                  {data.srr.finished
+                    ? 'Ricognizione chiusa · controlla le riserve nelle schede'
+                    : data.srr.active
+                      ? 'Priorità attiva · ' + data.srr.next
+                      : 'Incarico pronto'}
+                </p>
+                <progress className="w-full" value={data.srr.done} max={data.srr.total} />
+                <p>{data.srr.directive}</p>
+                <div className="flex flex-wrap gap-2">
+                  {!data.srr.active && !data.srr.finished && (
+                    <Button disabled={busy} onClick={() => act({ action: 'srr' })}>
+                      Avvia priorità SRR
+                    </Button>
+                  )}
+                  <Button
+                    onClick={() => {
+                      const a = document.createElement('a');
+                      a.href = URL.createObjectURL(
+                        new Blob([data.srr!.markdown], { type: 'text/markdown;charset=utf-8' }),
+                      );
+                      a.download = 'SRR-Sicilia-governance.md';
+                      a.click();
+                      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+                    }}
+                  >
+                    Scarica Markdown{data.srr.finished ? '' : ' provvisorio'}
+                  </Button>
+                </div>
+                <details>
+                  <summary className="cursor-pointer">Consulta dossier e fonti</summary>
+                  <pre className="max-h-96 overflow-auto text-xs whitespace-pre-wrap">
+                    {data.srr.markdown}
+                  </pre>
+                </details>
+              </div>
+            )}
             {tab === 0 && (
               <details className={card} open>
                 <summary className="font-semibold cursor-pointer">Controlli automatici</summary>
