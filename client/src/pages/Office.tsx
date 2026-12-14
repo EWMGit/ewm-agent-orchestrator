@@ -1,3 +1,4 @@
+import { CrmProposal, type Seed } from './CrmProposal';
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { Button, Banner, Section } from '../ui';
@@ -14,6 +15,7 @@ const sections = [
   'Mercato e referenti',
   'Catalogo EWM',
   'Incarichi e memoria',
+  'Eco CRM',
 ];
 const stamp = (v: string) => new Date(v).toLocaleString('it-IT');
 type OfficeData = {
@@ -80,6 +82,11 @@ type Follow = {
 const card = 'rounded-xl bg-[var(--fill)] p-4 space-y-2 break-words';
 const label = 'grid gap-1 text-[13px] text-label-2';
 export function Office() {
+  const [seed, prepare] = useState<Seed>({ name: '' });
+  function crmDraft(value: Seed) {
+    prepare(value);
+    setTab(11);
+  }
   const [tab, setTab] = useState(0),
     [data, set] = useState<OfficeData>(),
     [msg, message] = useState(''),
@@ -151,9 +158,11 @@ export function Office() {
       {data && (
         <Section title={sections[tab]}>
           <div className="space-y-4 p-5 text-sm" key={tab}>
+            {tab === 11 && <CrmProposal seed={seed} />}
             {tab === 10 &&
               (data.team ? (
                 <Team
+                  crmDraft={crmDraft}
                   team={data.team}
                   act={act}
                   active={!!data.srr?.active}
@@ -485,6 +494,11 @@ export function Office() {
                       {a.channel} · {a.recipient}
                     </strong>
                     <p className="whitespace-pre-wrap">{a.body}</p>
+                    {a.channel === 'task' && a.status === 'approved' && (
+                      <Button onClick={() => crmDraft({ id: a.id, name: a.recipient, body: a.body })}>
+                        Prepara task in Eco CRM
+                      </Button>
+                    )}
                     {a.status === 'pending' ? (
                       <form
                         className="flex flex-wrap gap-2"
@@ -547,6 +561,9 @@ export function Office() {
                       {r.pending} da fare · Prima scadenza {r.next_due || 'da definire'} · Ultima attività
                       aggiornata {r.last_activity || 'non disponibile'}
                     </p>
+                    <Button onClick={() => crmDraft({ name: r.title, contact: r })}>
+                      Prepara proposta CRM
+                    </Button>
                   </div>
                 ))}
               </>
@@ -641,7 +658,8 @@ export function Office() {
                 ['Eco CRM', data.crm ? 'Configurato · sola lettura' : 'Da configurare'],
                 ['Internet', 'GLEIF, TED, Indice PA e Google News'],
                 ['Brave Search', data.brave ? 'Configurato' : 'Chiave API mancante'],
-                ['Email, WhatsApp, calendario e task CRM', 'Solo bozze · nessun invio'],
+                ['Proposte CRM', 'Conferma personale in Eco CRM'],
+                ['Email, WhatsApp, calendario', 'Solo bozze · nessun invio'],
               ].map(([key, v]) => (
                 <div key={key} className={card}>
                   <strong>{key}</strong>
@@ -1125,6 +1143,7 @@ type TeamData = {
   }[];
 };
 function Team({
+  crmDraft,
   team,
   busy,
   act,
@@ -1132,6 +1151,7 @@ function Team({
   draft,
   setDraft,
 }: {
+  crmDraft: (seed: Seed) => void;
   team: TeamData;
   busy: boolean;
   act: (p: Record<string, unknown>) => Promise<boolean>;
@@ -1294,6 +1314,11 @@ function Team({
                 {h.role === 3 && <small>Eco CRM · {h.crm}</small>}
               </details>
             ))}
+            {t.state === 'review' && (
+              <Button onClick={() => crmDraft({ name: t.company, id: t.id, body: t.history.at(-1)?.text })}>
+                Prepara proposta in Eco CRM
+              </Button>
+            )}
             {t.state === 'review' && (
               <>
                 <form

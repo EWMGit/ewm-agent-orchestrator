@@ -35,6 +35,7 @@ async function bootstrap(): Promise<void> {
   app.use(
     helmet({
       contentSecurityPolicy: false,
+      referrerPolicy: { policy: 'strict-origin' },
     })
   );
   app.use(
