@@ -1,3 +1,4 @@
+import { outreachDraft } from './outreach.js';
 import { recall, teamStep } from './team.js';
 import { srrStep } from './srr.js';
 import { edition, lesson, selectProducts, cautious } from './products.js';
@@ -426,6 +427,12 @@ export async function commercialStep(report: (role: string) => void, tools = ser
               await client.query(
                 "INSERT INTO sales_actions(case_id,channel,recipient,body) VALUES($1,'task',$2,$3) ON CONFLICT DO NOTHING",
                 [item.id, item.company, item.notes[3].split('\n').slice(1).join(' ').slice(0, 500)],
+              );
+            const outreach = outreachDraft(topic(item), review.score, review.issues, item.notice);
+            if (outreach)
+              await client.query(
+                "INSERT INTO sales_actions(case_id,channel,recipient,body) VALUES($1,'email',$2,$3) ON CONFLICT DO NOTHING",
+                [item.id, item.company, outreach],
               );
           }
           await client.query(

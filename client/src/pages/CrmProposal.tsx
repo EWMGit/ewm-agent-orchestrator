@@ -16,6 +16,8 @@ export type Seed = {
   contactId?: string;
   priority?: string;
   due?: string;
+  start?: string;
+  end?: string;
   type?: string;
   contact?: Contact;
   body?: string;
@@ -23,6 +25,11 @@ export type Seed = {
 };
 const kinds = {
   task: 'Task',
+  deal: 'Apri trattativa',
+  manage: 'Riprogramma o chiudi follow-up',
+  compose: 'Prepara email',
+  whatsapp: 'Prepara WhatsApp',
+  calendar: 'Appuntamento Google Calendar',
   followup: 'Follow-up',
   note: 'Nota',
   contact: 'Nuovo contatto',
@@ -46,6 +53,12 @@ export function CrmProposal({ seed }: { seed: Seed }) {
     [type, group] = useState(seed.type ?? 'Azienda'),
     [busy, wait] = useState(false),
     [error, fail] = useState('');
+  const [start, begin] = useState(seed.start || '09:00'),
+    [end, finish] = useState(seed.end || '09:30');
+  const managing = kind === 'manage',
+    calendar = kind === 'calendar',
+    outbound = kind === 'compose' || kind === 'whatsapp',
+    noTitle = managing || kind === 'whatsapp';
   const adding = kind === 'contact',
     editing = kind === 'email' || kind === 'phone',
     timed = kind === 'task' || kind === 'followup';
@@ -54,9 +67,10 @@ export function CrmProposal({ seed }: { seed: Seed }) {
     kind,
     contact: adding ? null : contact?.id,
     name: adding ? query.trim() : contact?.title,
-    title: adding ? '' : title.trim(),
-    body: editing ? '' : body.trim(),
-    due: timed && due ? due : null,
+    title: adding || noTitle ? '' : title.trim(),
+    body: editing || managing ? '' : body.trim(),
+    due: (calendar || timed) && due ? due : null,
+    ...(calendar ? { start, end } : {}),
     priority,
     type,
   };
@@ -155,6 +169,10 @@ export function CrmProposal({ seed }: { seed: Seed }) {
               value={kind}
               onChange={(e) => {
                 const k = e.target.value as keyof typeof kinds;
+                if ((k === 'compose' || k === 'whatsapp') && !outbound) {
+                  write('');
+                  label('');
+                }
                 pick(k);
                 if (editing || k === 'email' || k === 'phone') label('');
               }}
@@ -176,9 +194,15 @@ export function CrmProposal({ seed }: { seed: Seed }) {
                 <option>Persona</option>
               </select>
             </>
-          ) : (
+          ) : noTitle ? null : (
             <label>
-              {kind === 'email' ? 'Nuova email' : kind === 'phone' ? 'Nuovo telefono' : 'Titolo'}
+              {kind === 'compose'
+                ? 'Oggetto email'
+                : kind === 'email'
+                  ? 'Nuova email'
+                  : kind === 'phone'
+                    ? 'Nuovo telefono'
+                    : 'Titolo'}
               <input
                 className="field"
                 required
@@ -189,7 +213,53 @@ export function CrmProposal({ seed }: { seed: Seed }) {
               />
             </label>
           )}
-          {!editing && (
+          {managing && (
+            <p>
+              Scegli il follow-up aperto e la nuova scadenza oppure la chiusura nella schermata di Eco CRM.
+            </p>
+          )}
+          {outbound && (
+            <p>
+              Controlla il testo destinato al cliente. Rimuovi le note interne. Eco CRM usa il recapito del
+              contatto selezionato. Invio manuale dall’app.
+            </p>
+          )}
+          {calendar && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label>
+                Data
+                <input
+                  className="field"
+                  type="date"
+                  required
+                  value={due}
+                  onChange={(e) => schedule(e.target.value)}
+                />
+              </label>
+              <label>
+                Inizio · Roma
+                <input
+                  className="field"
+                  type="time"
+                  required
+                  value={start}
+                  onChange={(e) => begin(e.target.value)}
+                />
+              </label>
+              <label>
+                Fine · Roma
+                <input
+                  className="field"
+                  type="time"
+                  required
+                  value={end}
+                  onChange={(e) => finish(e.target.value)}
+                />
+              </label>
+              {end <= start && <p>L’orario finale deve essere successivo all’inizio.</p>}
+            </div>
+          )}
+          {!editing && !managing && (
             <label>
               Testo
               <textarea
@@ -223,7 +293,16 @@ export function CrmProposal({ seed }: { seed: Seed }) {
               </label>
             </div>
           )}
-          <Button type="submit" disabled={busy || (!adding && !contact) || (!adding && !title.trim())}>
+          <Button
+            type="submit"
+            disabled={
+              busy ||
+              (!adding && !contact) ||
+              (!adding && !noTitle && !title.trim()) ||
+              (calendar && end <= start) ||
+              (outbound && !body.trim())
+            }
+          >
             Apri anteprima in Eco CRM
           </Button>
           <small>

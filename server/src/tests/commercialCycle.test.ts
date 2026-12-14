@@ -351,3 +351,13 @@ test('esclude le bozze miste anche nello storico e nel contesto del verificatore
   );
   assert.doesNotMatch(messages[1].content, /登录/);
 });
+
+test('outreach uses catalog text only for qualified non-tender cases', async () => {
+  const { outreachDraft } = await import('../orchestrator/outreach.js');
+  const draft = outreachDraft('RFID note riservate 12345678', 65, []);
+  assert.ok(draft?.includes('Eco Waste Management'));
+  assert.doesNotMatch(draft, /riservate|12345678/);
+  assert.equal(outreachDraft('RFID', 64, []), null);
+  assert.equal(outreachDraft('RFID', 88, ['sospesa']), null);
+  assert.equal(outreachDraft('RFID', 90, [], '3-2026'), null);
+});

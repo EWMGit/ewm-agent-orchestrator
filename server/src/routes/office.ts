@@ -27,12 +27,32 @@ const input = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('draftCrm'),
-      kind: z.enum(['task', 'followup', 'note', 'contact', 'email', 'phone']),
+      kind: z.enum([
+        'task',
+        'followup',
+        'note',
+        'contact',
+        'email',
+        'phone',
+        'compose',
+        'whatsapp',
+        'calendar',
+        'deal',
+        'manage',
+      ]),
       name: z.string().trim().min(1).max(160),
       contactId: id.optional(),
       title: z.string().trim().max(240).default(''),
       body: z.string().trim().max(3000).default(''),
       due: z.string().date().optional(),
+      start: z
+        .string()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+        .optional(),
+      end: z
+        .string()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+        .optional(),
       priority: z.enum(['Bassa', 'Media', 'Alta', 'Urgente']).default('Media'),
       type: z.enum(['Azienda', 'Persona']).default('Azienda'),
     })
@@ -114,7 +134,9 @@ office.get('/', async (_req, res) => {
     db.query(
       `SELECT id,company,decision,step,assessment,study,notice,context->'modules' AS modules,context->>'edition' AS edition,notes->>3 AS proposal,notes->>4 AS verdict,updated FROM commercial_cases WHERE step=5 ORDER BY updated DESC LIMIT 100`,
     ),
-    db.query("SELECT * FROM sales_actions ORDER BY (status='pending') DESC,created DESC LIMIT 100"),
+    db.query(
+      "SELECT a.*,EXISTS(SELECT 1 FROM commercial_cases c WHERE c.id=a.case_id AND c.step=5 AND c.decision='review' AND (c.notice IS NULL OR EXISTS (SELECT 1 FROM sales_notices n WHERE n.code=c.notice AND n.deadline>current_date))) AS eligible FROM sales_actions a ORDER BY (a.status='pending') DESC,a.created DESC LIMIT 100",
+    ),
     db.query(
       'SELECT e.*,c.company FROM sales_events e LEFT JOIN commercial_cases c ON e.case_id=c.id ORDER BY e.id DESC LIMIT 50',
     ),
@@ -178,14 +200,18 @@ office.post('/', async (req, res) => {
   if (
     p.action === 'draftCrm' &&
     ((p.kind === 'contact' && !!p.contactId) ||
-      (p.kind !== 'contact' && !p.title) ||
+      (!['contact', 'whatsapp', 'manage'].includes(p.kind) && !p.title) ||
+      (['whatsapp', 'compose'].includes(p.kind) && (!p.body || /[\r\n]/.test(p.title))) ||
+      (p.kind === 'calendar' && (!p.due || !p.start || !p.end || p.end <= p.start)) ||
+      (p.kind !== 'calendar' && (p.start || p.end)) ||
+      (p.kind === 'manage' && (p.title || p.body)) ||
       (p.kind === 'email' && !z.string().email().safeParse(p.title).success) ||
       (p.kind === 'phone' && !/^[+()0-9 .-]{4,60}$/.test(p.title)) ||
       (p.kind === 'followup' && !p.due) ||
       /^</.test(p.body) ||
       (p.kind === 'contact' && p.title) ||
       (['email', 'phone'].includes(p.kind) && p.body) ||
-      (p.due && !['task', 'followup'].includes(p.kind)))
+      (p.due && !['task', 'followup', 'calendar'].includes(p.kind)))
   )
     return res.status(400).json({ error: 'Controlla campi, collegamento e scadenza della proposta.' });
   if (p.action === 'intel') {
