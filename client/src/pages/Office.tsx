@@ -11,10 +11,14 @@ const sections = [
   'Chat',
   'Registro',
   'Integrazioni',
+  'Mercato e referenti',
 ];
 const stamp = (v: string) => new Date(v).toLocaleString('it-IT');
 type OfficeData = {
+  awards: Award[];
   settings: {
+    awards_status: string;
+    awards_due: string;
     goal: string;
     territory: string;
     knowledge: string;
@@ -501,10 +505,11 @@ export function Office() {
                   </small>
                 </div>
               ))}
+            {tab === 8 && <Market data={data} busy={busy} act={act} />}
             {tab === 7 &&
               [
                 ['Eco CRM', data.crm ? 'Configurato · sola lettura' : 'Da configurare'],
-                ['Internet', 'GLEIF e TED · fonti pubbliche'],
+                ['Internet', 'GLEIF, TED, Indice PA e Google News'],
                 ['Brave Search', data.brave ? 'Configurato' : 'Chiave API mancante'],
                 ['Email, WhatsApp, calendario e task CRM', 'Solo bozze · nessun invio'],
               ].map(([key, v]) => (
@@ -643,5 +648,208 @@ export function PdfCase() {
       )}
       <p>{msg}</p>
     </details>
+  );
+}
+
+type Award = {
+  code: string;
+  title: string;
+  buyer: string;
+  published: string;
+  winners: string[];
+  queued: string[];
+  cigs: string[];
+  anac_link?: string;
+  contacts: null | { city: string[]; office: string[]; email: string[]; site: string[] };
+};
+type Intel = {
+  units:
+    | { name: string; office: string; manager: string; mail: string; updated: string; url: string }[]
+    | null;
+  articles: { title: string; url: string; description: string }[] | null;
+};
+function Cig({ value }: { value: string }) {
+  return (
+    <a
+      className="underline"
+      target="_blank"
+      rel="noreferrer"
+      href={
+        'https://dati.anticorruzione.it/superset/dashboard/dettaglio_cig/?cig=' + encodeURIComponent(value)
+      }
+    >
+      Verifica CIG {value} in BDNCP ↗
+    </a>
+  );
+}
+function Market({
+  data,
+  busy,
+  act,
+}: {
+  data: OfficeData;
+  busy: boolean;
+  act: (v: Record<string, unknown>) => Promise<void>;
+}) {
+  const [q, setQ] = useState(''),
+    [term, setTerm] = useState(''),
+    [results, setResults] = useState<Intel>(),
+    [pending, setPending] = useState(false),
+    [error, setError] = useState('');
+  const filtered = data.awards.filter((a) =>
+    [a.title, a.code, a.buyer, ...a.winners, ...a.cigs, ...(a.contacts?.city ?? [])]
+      .join(' ')
+      .toLowerCase()
+      .includes(q.trim().toLowerCase()),
+  );
+  async function run(value: string) {
+    setTerm(value);
+    setPending(true);
+    setError('');
+    setResults(undefined);
+    try {
+      setResults(await api.office<Intel>({ action: 'intel', query: value }));
+    } catch {
+      setError('Ricerca non riuscita. Controlla il testo e riprova.');
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div className="space-y-4">
+      <h3 id="market-search" className="font-semibold">
+        Uffici pubblici e notizie
+      </h3>
+      <p>
+        Usa solo nomi pubblici di enti, aziende o territori. La ricerca interroga Indice PA e Google News. Le
+        notizie sono indizi da verificare.
+      </p>
+      <form
+        className="flex flex-wrap gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(term.trim());
+        }}
+      >
+        <input
+          className="field flex-1"
+          placeholder="Es. Catania"
+          value={term}
+          disabled={pending}
+          onChange={(e) => {
+            setTerm(e.target.value);
+            setResults(undefined);
+          }}
+          minLength={3}
+          maxLength={130}
+          required
+        />
+        <Button type="submit" disabled={pending || term.trim().length < 3}>
+          {pending ? 'Ricerca…' : 'Cerca referenti e notizie'}
+        </Button>
+      </form>
+      {error && <Banner kind="error">{error}</Banner>}
+      {results && (
+        <div className={card}>
+          <strong>Uffici ambiente e rifiuti · {results.units?.length ?? 'IPA non disponibile'}</strong>
+          {results.units?.length === 0 && (
+            <p>Nessun ufficio pertinente nei risultati restituiti. Prova con il comune.</p>
+          )}
+          {results.units?.map((u) => (
+            <div key={u.url} className="py-2 border-t">
+              <a className="underline" href={u.url} target="_blank" rel="noreferrer">
+                {u.name} · {u.office} ↗
+              </a>
+              <p>{[u.manager, u.mail, u.updated].filter(Boolean).join(' · ')}</p>
+            </div>
+          ))}
+          <strong>Notizie · {results.articles?.length ?? 'fonte non disponibile'}</strong>
+          {results.articles?.map((n) => (
+            <p key={n.url}>
+              <a href={n.url} className="underline" target="_blank" rel="noreferrer">
+                {n.title} ↗
+              </a>{' '}
+              · {n.description}
+            </p>
+          ))}
+        </div>
+      )}
+      <h3 className="font-semibold">Aggiudicazioni e operatori</h3>
+      <p>
+        {data.settings.awards_status ?? 'Prima ricerca in attesa'} · TED Italia, raccolta e trasporto, ultimi
+        90 giorni. Prossimo controllo dal {stamp(data.settings.awards_due)}.
+      </p>
+      <p>
+        ANAC · scheda selezionata manualmente e link per CIG. Nessuna sincronizzazione BDNCP. Verifica lotti,
+        esecuzione e ruolo del referente prima di proporre un contatto.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <input
+          className="field flex-1"
+          placeholder="Filtra per azienda, ente, luogo o CIG"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <Button disabled={busy} onClick={() => act({ action: 'scan' })}>
+          Aggiorna TED
+        </Button>
+      </div>
+      {/^[A-Z0-9]{10}$/.test(q.trim().toUpperCase()) && <Cig value={q.trim().toUpperCase()} />}
+      <p>
+        {filtered.length} avvisi ·{' '}
+        {new Set(filtered.flatMap((a) => a.winners.map((w) => w.toLowerCase()))).size} denominazioni distinte
+      </p>
+      {filtered.map((a) => (
+        <details key={a.code} className={card}>
+          <summary className="cursor-pointer">
+            <strong>{a.winners.join(' · ')}</strong> — {a.buyer} · {a.published}
+          </summary>
+          <p>{a.title}</p>
+          <div className="flex flex-wrap gap-3">
+            <a
+              className="underline"
+              target="_blank"
+              rel="noreferrer"
+              href={a.anac_link || 'https://ted.europa.eu/it/notice/' + a.code + '/html'}
+            >
+              {a.anac_link ? 'ANAC' : 'TED'} {a.code} ↗
+            </a>
+            {a.cigs.map((c) => (
+              <Cig key={c} value={c} />
+            ))}
+          </div>
+          {a.contacts ? (
+            <p>
+              Recapiti pubblicati ·{' '}
+              {[...a.contacts.office, ...a.contacts.city, ...a.contacts.email, ...a.contacts.site].join(
+                ' · ',
+              ) || 'non indicati'}
+            </p>
+          ) : (
+            <p>Consulta la fonte per verificare i recapiti dei singoli operatori.</p>
+          )}
+          {a.winners.map((w) => (
+            <div key={w} className="flex flex-wrap gap-2 items-center">
+              <span>{w}</span>
+              <Button
+                disabled={busy || a.queued.includes(w)}
+                onClick={() => act({ action: 'award', code: a.code, company: w })}
+              >
+                {a.queued.includes(w) ? 'Già assegnato' : 'Assegna al ciclo'}
+              </Button>
+              <Button
+                disabled={pending || w.length > 130 || w.length < 3}
+                onClick={async () => {
+                  await run(w);
+                  document.getElementById('market-search')?.scrollIntoView();
+                }}
+              >
+                Cerca fonti
+              </Button>
+            </div>
+          ))}
+        </details>
+      ))}
+    </div>
   );
 }
