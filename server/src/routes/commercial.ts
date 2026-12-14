@@ -19,7 +19,7 @@ commercialRouter.post('/crm/search', async (req, res) => {
   const connectionString = getConfig().ECO_CRM_READ_DATABASE_URL;
   if (!connectionString) return res.status(503).json({ error: 'Credenziale di sola lettura Eco CRM da configurare.' });
   if (!crm) {
-    crm = new pg.Pool({ connectionString, max: 2, connectionTimeoutMillis: 5000, statement_timeout: 5000, options: '-c default_transaction_read_only=on' });
+    crm = new pg.Pool({ connectionString, max: 2, connectionTimeoutMillis: 5000, statement_timeout: 5000 });
     crm.on('error', handleCrmPoolError);
   }
   const pattern = '%' + query.data.query.replace(/[\\%_]/g, '\\$&') + '%';

@@ -106,6 +106,21 @@ services:
       retries: 5
     networks:
       - orchestrator_internal
+      - commercial_ingress
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${COMMERCIAL_TUNNEL_TOKEN:?Set the dedicated Cloudflare tunnel token}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 256m
+    pids_limit: 64
+    networks:
+      - commercial_ingress
 
 volumes:
   orchestrator_pgdata:
@@ -114,4 +129,7 @@ volumes:
 
 networks:
   orchestrator_internal:
+    driver: bridge
+
+  commercial_ingress:
     driver: bridge
