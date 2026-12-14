@@ -27,9 +27,9 @@ export function verifiedExtracts(source:string, content:string) {
   if(!seen.size)throw Error('Nessun estratto verificabile');
   return parsed;
 }
-export async function debrief(text:string) {
+export async function debrief(text:string, testModel?:string) {
   const config=getConfig();
-  const model=config.COMMERCIAL_REVIEW_MODEL || config.DEFAULT_MODEL;
+  const model=testModel || config.COMMERCIAL_REVIEW_MODEL || config.DEFAULT_MODEL;
   if(/cloud/i.test(model)) throw Error('Modello remoto escluso');
   const result=await ollamaClient.chat({
     model,numCtx:config.COMMERCIAL_CONTEXT,numThread:4,numPredict:700,

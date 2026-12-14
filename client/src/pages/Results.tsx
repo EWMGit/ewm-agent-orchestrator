@@ -35,6 +35,7 @@ type Period = {
 type Report = {
   capacity?:{model:string;cpu:string;logical:number;context:number;ramMiB:number;diskMiB:number;checked:string;
     installed:{name:string;mib:number;quantization:string}[]; running:{name:string;mib:number;vramMiB:number}[]};
+  modelTests?:{model:string;suite:string;runs:number;points:number;total:number;misplaced:number;failed:number;median:number|null}[];
   localModels?:{model:string;runs:number;tokens_per_second:number|null}[];
   historicalReplay?:{sample:string;total:number;completed:number;failed:number;clean:number;flagged:number}[];
   at: string;
@@ -372,6 +373,13 @@ export function Results({ act, busy }: { act: Act; busy: boolean }) {
                 {' '}{x.completed}/{x.total} concluse · {x.clean} senza rilievi · {x.flagged} con rilievi · {x.failed} errori
               </p>)}
               <small>Il riesame storico non autorizza contatti e non aggiorna le schede originali.</small>
+            </div>}
+            {!!r.modelTests?.length && <div>
+              <strong>Confronto locale · incontri simulati</strong>
+              {r.modelTests.map(x=><p key={x.model+x.suite}>{x.model} · {x.runs}/5 incontri ·
+                {' '}{x.points}/{x.total} frasi classificate correttamente · {x.misplaced} nel gruppo errato ·
+                {' '}{x.failed} prove fallite · mediana {x.median??'—'} s</p>)}
+              <small>Il tempo comprende l’eventuale caricamento del modello. Nessun cambio automatico.</small>
             </div>}
             <strong>Prestazioni del nodo</strong>
             {r.capacity && <details>

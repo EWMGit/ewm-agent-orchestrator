@@ -1,3 +1,4 @@
+import {modelStep} from './modelTest.js';
 import { testDebriefOnce } from './debrief.js';
 import { replayStep } from './replay.js';
 import { outreachDraft } from './outreach.js';
@@ -255,6 +256,11 @@ export async function commercialStep(report: (role: string) => void, tools = ser
         report('Prova locale del resoconto su incontro simulato');
         await client.query('COMMIT');
         committed = true;
+        return true;
+      }
+      if (tools===services && await modelStep(client,report)) {
+        await client.query('COMMIT');
+        committed=true;
         return true;
       }
       if (tools === services && await replayStep(client, async (sample, crm) => {

@@ -31,6 +31,8 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
     await runMigrationsAndSeed();
     const { briefing } = await import('../orchestrator/briefing.js');
     assert.equal((await briefing(db)).pending, 0);
+    const {syntheticResults} = await import('../orchestrator/modelTest.js');
+    assert.deepEqual(await syntheticResults(db),[]);
     const {replayStep} = await import('../orchestrator/replay.js');
     const sandbox = await db.connect();
     try {

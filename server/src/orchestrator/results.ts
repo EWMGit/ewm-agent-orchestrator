@@ -143,6 +143,11 @@ export async function results(db: PoolClient, days: number) {
     FROM sales_replay GROUP BY sample ORDER BY sample DESC`)).rows;
   return {
     capacity:getCapacity(),
+    modelTests:(await db.query(`SELECT model,suite,count(*)::int AS runs,
+      sum(points)::int AS points,sum(total)::int AS total,sum(extra)::int AS misplaced,
+      count(*) FILTER(WHERE failed)::int AS failed,
+      round((percentile_cont(0.5) WITHIN GROUP (ORDER BY elapsed_ms) FILTER(WHERE NOT failed))::numeric/1000,1)::float AS median
+      FROM sales_model_tests GROUP BY model,suite ORDER BY suite,model`)).rows,
     historicalReplay: comparison,
     localModels: (await db.query(`SELECT model_used AS model, count(*)::int AS runs,
       round(avg(tokens_per_sec)::numeric,2)::float AS tokens_per_second,

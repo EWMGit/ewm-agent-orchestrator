@@ -10,3 +10,12 @@ test('resoconto vincolato alla fonte senza importi inventati o duplicati',()=>{
   assert.equal(debriefInput.safeParse({action:'debrief',text,send:true}).success,false);
   assert.throws(()=>verifiedExtracts(text,'{"esito":["Concesso il 15%."],"richieste":[],"impegni":[],"daChiarire":[]}'));
 });
+import {examples,scoreSample} from '../orchestrator/modelTest.js';
+test('il confronto penalizza lo sconto registrato come impegno e le omissioni',()=>{
+  const [a,b,c]=examples[0];
+  assert.deepEqual(scoreSample(examples[0],{richieste:[],esito:[b[1]],impegni:[a[1],c[1]],daChiarire:[]}),
+    {points:2,total:3,extra:1});
+  assert.deepEqual(scoreSample(examples[0],{richieste:[a[1]],esito:[b[1]],impegni:[],daChiarire:[]}),
+    {points:2,total:3,extra:0});
+  assert.equal(examples.flat().length,15);
+});
