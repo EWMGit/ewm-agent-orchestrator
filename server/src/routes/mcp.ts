@@ -1,3 +1,4 @@
+import {nodeTools,nodeCall} from '../mcp/nodeOffice.js';
 import crypto from 'node:crypto';
 import express, { Router, type Request, type Response } from 'express';
 import { verifyPassword } from '../auth/session.js';
@@ -5,6 +6,7 @@ import { getConfig } from '../config.js';
 import { getPool } from '../db/pool.js';
 import { orchestratorEngine } from '../orchestrator/engine.js';
 
+export const mcpVersion = '1.4.1';
 export const mcpRouter = Router();
 
 // Supporta form urlencoded per /oauth/authorize e /oauth/token
@@ -171,7 +173,7 @@ function renderAuthorizeHtml(params: {
 <body>
   <div class="card">
     <h1>Autorizza EWM Agent Orchestrator</h1>
-    <p>Accedi con le tue credenziali admin di <strong>agents.ecowastemanagement.it</strong> per collegare il plugin MCP (lettura riepiloghi/finding + scrittura direttive/triage/pausa).</p>
+    <p>Collega MCP con il tuo account amministratore di questa istanza. Accesso a riepiloghi, direttive, triage e controllo del ciclo. Sul nodo commerciale sono disponibili risultati, consultazione CRM e preparazione di bozze interne. Conferma personale in Eco CRM per modifiche e invii.</p>
     ${params.error ? `<div class="err">${escapeHtml(params.error)}</div>` : ''}
     <form method="POST" action="/oauth/authorize">
       <input type="hidden" name="client_id" value="${escapeHtml(params.clientId)}" />
@@ -571,6 +573,19 @@ async function executeMcpTool(name: string, args: Record<string, unknown>): Prom
   throw new Error(`Tool sconosciuto: ${name}`);
 }
 
+async function officeCaller(req: Request) {
+  if (getConfig().SEED_DEFAULT_MISSION) return null;
+  const token = req.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  const data = token && verifySignedToken(token);
+  if (!data || data.typ !== 'mcp_access' || typeof data.uid !== 'string' ||
+      typeof data.exp !== 'number' || typeof data.scope !== 'string') return null;
+  const scopes = data.scope.split(/\s+/);
+  if (!scopes.includes('read')) return null;
+  const user = await getPool().query("SELECT role FROM users WHERE id=$1",[data.uid]);
+  if(user.rows[0]?.role !== 'admin') return null;
+  return {uid:data.uid,write:scopes.includes('write')};
+}
+
 // === 7. MCP Streamable HTTP Endpoint (/mcp) ===
 mcpRouter.post('/mcp', async (req: Request, res: Response) => {
   const origin = getPublicOrigin(req);
@@ -610,7 +625,7 @@ mcpRouter.post('/mcp', async (req: Request, res: Response) => {
         result: {
           protocolVersion: '2025-03-26',
           capabilities: { tools: {} },
-          serverInfo: { name: 'ewm-agent-orchestrator', version: '1.0.0' },
+          serverInfo: { name: 'ewm-agent-orchestrator', version: mcpVersion },
         },
       });
       return;
@@ -622,13 +637,27 @@ mcpRouter.post('/mcp', async (req: Request, res: Response) => {
     }
 
     if (body.method === 'tools/list') {
-      res.json({ jsonrpc: '2.0', id, result: { tools: MCP_TOOLS } });
+      const caller = await officeCaller(req);
+      const tools = caller ? [...MCP_TOOLS, ...nodeTools(caller.write)] : MCP_TOOLS;
+      res.json({ jsonrpc: '2.0', id, result: { tools } });
       return;
     }
 
     if (body.method === 'tools/call') {
       const toolName = String(body.params?.name ?? '');
       const toolArgs = (body.params?.arguments as Record<string, unknown>) ?? {};
+      if (toolName.startsWith('commercial_')) {
+        try {
+          const caller = await officeCaller(req);
+          if (!caller) throw Error();
+          const value = await nodeCall(toolName, toolArgs, caller.uid, caller.write);
+          res.json({jsonrpc:'2.0',id,result:{content:[{type:'text',text:JSON.stringify(value)}]}});
+        } catch {
+          res.json({jsonrpc:'2.0',id,result:{isError:true,content:[{type:'text',
+            text:'Operazione non disponibile. Verifica autorizzazione admin, campi, duplicati e disponibilità del servizio.'}]}});
+        }
+        return;
+      }
       const output = await executeMcpTool(toolName, toolArgs);
       res.json({
         jsonrpc: '2.0',
