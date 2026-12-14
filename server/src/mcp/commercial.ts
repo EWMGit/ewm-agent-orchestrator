@@ -29,6 +29,11 @@ const uuid = str('Identificativo UUID', { format: 'uuid' });
 const teamScopes = ['azienda', 'ruolo', 'cliente', 'strategia'];
 export const COMMERCIAL_TOOLS = [
   {
+    name: 'commercial_results',
+    description: 'Rapporto in sola lettura su analisi, fonti, conversioni confermate manualmente, code, errori, prestazioni e suggerimenti. I punteggi non sono vendite. Gli esiti si registrano nel pannello.',
+    inputSchema: obj({days:{type:'integer',enum:[7,30,90],description:'Giorni di osservazione, predefinito 30'}}),
+  },
+  {
     name: 'commercial_crm_card',
     description: 'Legge la scheda Eco CRM per ID da commercial_search con source=crm, ultima attività e follow-up aperti. Sola lettura.',
     inputSchema: obj({ id: uuid }, ['id']),
@@ -373,6 +378,8 @@ export function crmDraftAction(args: Record<string,unknown>) {
 
 export async function executeCommercialTool(name: string, args: Record<string, unknown>, caller: Caller): Promise<unknown> {
   switch (name) {
+    case 'commercial_results':
+      return officeAction(caller,{action:'results',days:args.days??30});
     case 'commercial_crm_card':
       return officeAction(caller,{action:'crmCard',id:args.id});
     case 'commercial_crm_prepare':

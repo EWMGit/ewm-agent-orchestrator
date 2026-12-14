@@ -639,7 +639,7 @@ mcpRouter.post('/mcp', async (req: Request, res: Response) => {
         result: {
           protocolVersion: '2025-03-26',
           capabilities: { tools: {} },
-          serverInfo: { name: 'ewm-agent-orchestrator', version: '1.3.0' },
+          serverInfo: { name: 'ewm-agent-orchestrator', version: '1.4.0' },
         },
       });
       return;

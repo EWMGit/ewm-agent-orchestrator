@@ -1,3 +1,4 @@
+import { Results } from './Results';
 import { CrmProposal, type Seed } from './CrmProposal';
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
@@ -16,6 +17,7 @@ const sections = [
   'Catalogo EWM',
   'Incarichi e memoria',
   'Eco CRM',
+  'Risultati e strategia',
 ];
 const stamp = (v: string) => new Date(v).toLocaleString('it-IT');
 type OfficeData = {
@@ -167,6 +169,7 @@ export function Office() {
       {data && (
         <Section title={sections[tab]}>
           <div className="space-y-4 p-5 text-sm" key={tab}>
+            {tab === 12 && <Results act={act} busy={busy} />}
             {tab === 11 && (
               <>
                 {!!data.crmDrafts?.length && (
