@@ -12,9 +12,11 @@ const sections = [
   'Registro',
   'Integrazioni',
   'Mercato e referenti',
+  'Catalogo EWM',
 ];
 const stamp = (v: string) => new Date(v).toLocaleString('it-IT');
 type OfficeData = {
+  catalogue?: { edition: string; products: Product[] };
   awards: Award[];
   settings: {
     awards_status: string;
@@ -41,6 +43,8 @@ type OfficeData = {
     decision: string;
     assessment?: { score: number; issues: string[]; recommendation: string };
     notice?: string;
+    modules?: string[];
+    edition?: string;
     study?: string;
     verdict: string;
     proposal: string;
@@ -69,6 +73,7 @@ export function Office() {
     [msg, message] = useState(''),
     [err, error] = useState(''),
     [busy, working] = useState(false),
+    [draft, setDraft] = useState(''),
     [role, select] = useState(0),
     [rows, follow] = useState<Follow[]>(),
     [filter, search] = useState('');
@@ -190,7 +195,7 @@ export function Office() {
                     />
                   </label>
                   <label className={label}>
-                    Conoscenze aziendali verificate · solo informazioni interne pertinenti
+                    Note interne per il ciclo · integrano il Catalogo EWM senza sostituirlo
                     <textarea
                       className="field"
                       name="knowledge"
@@ -286,6 +291,24 @@ export function Office() {
                               : c.notice || ''}
                       </summary>
                       <p>{c.verdict}</p>
+                      {c.modules?.length ? (
+                        <div className="space-y-2">
+                          <p className="text-label-2">
+                            Schede suggerite dal testo · {c.edition} · da verificare sul capitolato
+                          </p>
+                          {c.modules.map((id) => {
+                            const p = data.catalogue?.products.find((x) => x.id === id);
+                            return (
+                              p && (
+                                <details key={id}>
+                                  <summary className="cursor-pointer font-semibold">{p.name}</summary>
+                                  <ProductDetails product={p} />
+                                </details>
+                              )
+                            );
+                          })}
+                        </div>
+                      ) : null}
                       {c.study && (
                         <div className="space-y-1">
                           <strong>Approfondimento interno · da verificare</strong>
@@ -473,6 +496,8 @@ export function Office() {
                 >
                   <textarea
                     name="question"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
                     className="field"
                     minLength={3}
                     maxLength={800}
@@ -488,7 +513,7 @@ export function Office() {
                   .map((m) => (
                     <div className={card} key={m.id}>
                       <strong>{m.question}</strong>
-                      <p>{m.answer}</p>
+                      <p className="whitespace-pre-line">{m.answer}</p>
                     </div>
                   ))}
               </>
@@ -504,6 +529,30 @@ export function Office() {
                     {stamp(e.created)} · {e.actor}
                   </small>
                 </div>
+              ))}
+            {tab === 9 &&
+              (data.catalogue ? (
+                <Catalogue
+                  catalogue={data.catalogue}
+                  ask={(p, r) => {
+                    setDraft(
+                      'Per ' +
+                        p.name +
+                        ', ' +
+                        [
+                          'come imposteresti una demo e con quale obiettivo?',
+                          'che segnali cercheresti per capire se interessa al gestore?',
+                          'che cosa possiamo dimostrare e cosa dobbiamo collaudare?',
+                          'quale domanda faresti al cliente per il prossimo passo?',
+                          'quali promesse eviteresti in una gara?',
+                        ][r],
+                    );
+                    select(r);
+                    setTab(5);
+                  }}
+                />
+              ) : (
+                <p>Catalogo non disponibile su questo nodo.</p>
               ))}
             {tab === 8 && <Market data={data} busy={busy} act={act} />}
             {tab === 7 &&
@@ -848,6 +897,124 @@ function Market({
               </Button>
             </div>
           ))}
+        </details>
+      ))}
+    </div>
+  );
+}
+type Product = {
+  objection: string;
+  response: string;
+  id: string;
+  name: string;
+  area: string;
+  keywords: string[];
+  capability: string;
+  question: string;
+  demo: string;
+  limit: string;
+  source: string;
+  url?: string;
+};
+function ProductDetails({ product: p }: { product: Product }) {
+  return (
+    <div className="space-y-3 py-3">
+      <p>{p.capability}</p>
+      <dl className="grid gap-3 md:grid-cols-2">
+        <div>
+          <dt className="font-semibold">Da chiedere al cliente</dt>
+          <dd>{p.question}</dd>
+        </div>
+        <div>
+          <dt className="font-semibold">Prova da proporre</dt>
+          <dd>{p.demo}</dd>
+        </div>
+      </dl>
+      <div className="rounded-lg border border-current/20 p-3">
+        <strong>Limiti e verifiche</strong>
+        <p>{p.limit}</p>
+      </div>
+      <div>
+        <p className="font-semibold">Esempio di obiezione · {p.area}</p>
+        <p className="italic">«{p.objection}»</p>
+        <p>{p.response}</p>
+      </div>
+      <p className="text-label-2">
+        Fonte ·{' '}
+        {p.url ? (
+          <a className="underline" href={p.url} target="_blank" rel="noreferrer">
+            {p.source} ↗
+          </a>
+        ) : (
+          p.source
+        )}
+      </p>
+    </div>
+  );
+}
+function Catalogue({
+  catalogue,
+  ask,
+}: {
+  catalogue: NonNullable<OfficeData['catalogue']>;
+  ask: (p: Product, r: number) => void;
+}) {
+  const [query, search] = useState(''),
+    [area, choose] = useState('');
+  const norm = (x: string) =>
+    x
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ');
+  const filtered = catalogue.products.filter(
+    (p) =>
+      (!area || p.area === area) &&
+      norm(query)
+        .trim()
+        .split(' ')
+        .every((k) =>
+          norm(
+            [p.id, p.area, p.name, ...p.keywords, p.capability, p.limit, p.demo, p.question].join(' '),
+          ).includes(k),
+        ),
+  );
+  return (
+    <div className="space-y-3">
+      <p>
+        Edizione {catalogue.edition} · {catalogue.products.length} schede per i cinque ruoli. Ogni analisi usa
+        fino a tre schede pertinenti. Le funzionalità indicate vanno verificate per la singola fornitura.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <input
+          className="field flex-1"
+          aria-label="Cerca nel catalogo"
+          placeholder="Es. pesa a ponte, RFID, MUD"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        <select aria-label="Area" className="field" value={area} onChange={(e) => choose(e.target.value)}>
+          <option value="">Tutte le aree</option>
+          {[...new Set(catalogue.products.map((p) => p.area))].map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </select>
+      </div>
+      <p>{filtered.length} schede</p>
+      {filtered.map((p) => (
+        <details key={p.id} className={card}>
+          <summary className="cursor-pointer">
+            <strong>{p.name}</strong> · {p.area} · {p.id}
+          </summary>
+          <ProductDetails product={p} />
+          <p>Prepara una domanda per il ruolo</p>
+          <div className="flex flex-wrap gap-2">
+            {names.map((n, i) => (
+              <Button key={n} onClick={() => ask(p, i)}>
+                {n}
+              </Button>
+            ))}
+          </div>
         </details>
       ))}
     </div>
