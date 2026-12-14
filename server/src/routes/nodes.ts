@@ -4,6 +4,71 @@ import { z } from 'zod';
 import { getConfig } from '../config.js';
 import { getPool } from '../db/pool.js';
 
+export const nodeProxyRouter = Router();
+
+/**
+ * Proxy trasparente `/api/node-proxy/:nodeId/api/...` verso un altro server di agenti.
+ * Permette di usare TUTTE le schermate della Dashboard su qualsiasi squadra/server
+ * direttamente dentro agents.ecowastemanagement.it senza aprire link esterni.
+ */
+nodeProxyRouter.all(/^\/([0-9a-fA-F-]{36})(\/.*)$/, async (req, res) => {
+  const nodeId = req.params[0];
+  const subPath = req.params[1] || '/';
+
+  // Impedisce proxy ricorsivi o verso auth
+  if (!subPath.startsWith('/api/') || subPath.startsWith('/api/node-proxy') || subPath.startsWith('/api/auth')) {
+    res.status(400).json({ error: 'Percorso proxy non consentito' });
+    return;
+  }
+
+  const db = getPool();
+  const found = await db.query<RemoteNodeRow>('SELECT * FROM remote_nodes WHERE id = $1', [nodeId]);
+  const node = found.rows[0];
+  if (!node || !node.enabled) {
+    res.status(404).json({ error: 'Server remoto non trovato o disattivato' });
+    return;
+  }
+
+  const qsIndex = req.originalUrl.indexOf('?');
+  const qs = qsIndex !== -1 ? req.originalUrl.slice(qsIndex) : '';
+  const targetUrl = `${node.base_url}${subPath}${qs}`;
+
+  const apiKey = decryptSecret(node.api_key_encrypted);
+  const headers: Record<string, string> = {
+    Accept: req.headers.accept || 'application/json',
+  };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  const hasBody = !['GET', 'HEAD'].includes(req.method.toUpperCase());
+  let body: string | undefined;
+  if (hasBody && req.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(req.body);
+  }
+
+  try {
+    const upstream = await fetch(targetUrl, {
+      method: req.method,
+      headers,
+      body,
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    res.status(upstream.status);
+    const ct = upstream.headers.get('content-type');
+    if (ct) res.setHeader('Content-Type', ct);
+    const cd = upstream.headers.get('content-disposition');
+    if (cd) res.setHeader('Content-Disposition', cd);
+
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.send(buf);
+  } catch (err) {
+    res.status(502).json({
+      error: `Server remoto "${node.name}" non raggiungibile: ${err instanceof Error ? err.message : String(err)}`,
+    });
+  }
+});
+
 export const nodesRouter = Router();
 
 function deriveKey(): Buffer {

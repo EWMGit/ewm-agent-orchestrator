@@ -13,7 +13,7 @@ import {
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
-import { api, AUTH_EXPIRED_EVENT } from './api/client';
+import { api, AUTH_EXPIRED_EVENT, getActiveNodeId, setActiveNodeId } from './api/client';
 import { AgentsPage } from './pages/AgentsPage';
 import { ControlRoomPage } from './pages/ControlRoomPage';
 import { FindingsPage } from './pages/FindingsPage';
@@ -23,6 +23,8 @@ import { NodesPage } from './pages/NodesPage';
 import { OrchestratorPage } from './pages/OrchestratorPage';
 import { SecurityPage } from './pages/SecurityPage';
 import type { LogEntry, OllamaHealth, OrchestratorStatus, User } from './types';
+
+type NodeOption = { id: string; name: string; section: string; enabled: boolean };
 import { Banner, Brand, Button, Capsule, stateMeta } from './ui';
 import { useInstallPrompt } from './useInstallPrompt';
 
@@ -47,7 +49,31 @@ export function App() {
   const [status, setStatus] = useState<OrchestratorStatus | null>(null);
   const [ollama, setOllama] = useState<OllamaHealth | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [nodes, setNodes] = useState<NodeOption[]>([]);
+  const [activeNodeId, setActiveNodeIdState] = useState<string | null>(() => getActiveNodeId());
   const { canInstall, install } = useInstallPrompt();
+
+  function selectNode(id: string | null) {
+    setActiveNodeId(id);
+    setActiveNodeIdState(id);
+    setStatus(null);
+    setOllama(null);
+    setLogs([]);
+  }
+
+  async function refreshNodes() {
+    try {
+      const res = await api.getNodes();
+      setNodes(res.nodes);
+      // Se il nodo selezionato è stato eliminato o disabilitato, torna al locale
+      const current = getActiveNodeId();
+      if (current && !res.nodes.some((n) => n.id === current && n.enabled)) {
+        selectNode(null);
+      }
+    } catch {
+      // handled silently
+    }
+  }
 
   useEffect(() => {
     api
@@ -80,28 +106,36 @@ export function App() {
 
   useEffect(() => {
     if (!user) return;
+    void refreshNodes();
+  }, [user, tab]);
+
+  useEffect(() => {
+    if (!user) return;
     void refreshStatus();
 
-    const es = new EventSource('/api/control/events', { withCredentials: true });
-    es.onmessage = (ev) => {
-      try {
-        const parsed = JSON.parse(ev.data) as { type: string; payload: unknown };
-        if (parsed.type === 'status') {
-          setStatus(parsed.payload as OrchestratorStatus);
-        } else if (parsed.type === 'log') {
-          setLogs((prev) => [...prev.slice(-120), parsed.payload as LogEntry]);
+    let es: EventSource | null = null;
+    if (!activeNodeId) {
+      es = new EventSource('/api/control/events', { withCredentials: true });
+      es.onmessage = (ev) => {
+        try {
+          const parsed = JSON.parse(ev.data) as { type: string; payload: unknown };
+          if (parsed.type === 'status') {
+            setStatus(parsed.payload as OrchestratorStatus);
+          } else if (parsed.type === 'log') {
+            setLogs((prev) => [...prev.slice(-120), parsed.payload as LogEntry]);
+          }
+        } catch {
+          // ignore malformed frames
         }
-      } catch {
-        // ignore malformed frames
-      }
-    };
+      };
+    }
 
-    const poll = setInterval(() => void refreshStatus(), 25_000);
+    const poll = setInterval(() => void refreshStatus(), activeNodeId ? 10_000 : 25_000);
     return () => {
-      es.close();
+      es?.close();
       clearInterval(poll);
     };
-  }, [user]);
+  }, [user, activeNodeId]);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -199,10 +233,31 @@ export function App() {
       <header className="workspace-topbar">
         <div className="workspace-topbar-inner">
           <div className="mobile-brand"><Brand /></div>
-          <div className="workspace-model">
-            <Cpu className="size-4 shrink-0 text-brand" aria-hidden />
-            <span>Modello</span>
-            <strong className="truncate text-label">{status?.resources.activeModel ?? 'gemma4:26b'}</strong>
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <label className="flex items-center gap-1.5 rounded-full bg-surface-2 px-2.5 py-1 text-[12px] text-label-2 ring-1 ring-inset ring-black/5 dark:ring-white/10">
+              <Server className="size-3.5 shrink-0 text-brand" aria-hidden />
+              <span className="sr-only">Squadra / Server attivo</span>
+              <select
+                value={activeNodeId ?? ''}
+                onChange={(e) => selectNode(e.target.value || null)}
+                className="cursor-pointer bg-transparent font-semibold text-label outline-none max-w-[200px] truncate"
+                title="Cambia squadra / server gestito nella console"
+              >
+                <option value="">Coding (Locale)</option>
+                {nodes
+                  .filter((n) => n.enabled)
+                  .map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.name} ({n.section})
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <div className="workspace-model">
+              <Cpu className="size-4 shrink-0 text-brand" aria-hidden />
+              <span>Modello</span>
+              <strong className="truncate text-label">{status?.resources.activeModel ?? 'gemma4:26b'}</strong>
+            </div>
           </div>
           <div className="topbar-actions">
             {canInstall && (
@@ -261,6 +316,7 @@ export function App() {
         )}
         {tab === 'control' && (
           <ControlRoomPage
+            key={activeNodeId ?? 'local'}
             status={status}
             ollama={ollama}
             logs={logs}
@@ -269,10 +325,10 @@ export function App() {
             onRefresh={refreshStatus}
           />
         )}
-        {tab === 'orchestrator' && <OrchestratorPage />}
-        {tab === 'findings' && <FindingsPage />}
-        {tab === 'agents' && <AgentsPage />}
-        {tab === 'missions' && <MissionsPage />}
+        {tab === 'orchestrator' && <OrchestratorPage key={activeNodeId ?? 'local'} />}
+        {tab === 'findings' && <FindingsPage key={activeNodeId ?? 'local'} />}
+        {tab === 'agents' && <AgentsPage key={activeNodeId ?? 'local'} />}
+        {tab === 'missions' && <MissionsPage key={activeNodeId ?? 'local'} />}
         {tab === 'nodes' && <NodesPage localStatus={status} />}
         {tab === 'security' && (
           <SecurityPage

@@ -192,12 +192,35 @@ export async function loadSession(req: Request): Promise<SessionPayload | null> 
   return { uid: row.user_id, email: row.email, role: row.role, sid: row.id, trusted: row.trusted };
 }
 
+function verifyBearerExternalKey(req: Request): boolean {
+  const configured = getConfig().EXTERNAL_API_KEY.trim();
+  if (!configured || configured.length < 16) return false;
+  const auth = req.headers.authorization ?? '';
+  if (!auth.startsWith('Bearer ')) return false;
+  const token = auth.slice(7).trim();
+  const a = Buffer.from(token);
+  const b = Buffer.from(configured);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const session = await loadSession(req);
-  if (!session) {
-    res.status(401).json({ error: 'Non autenticato' });
+  if (session) {
+    req.user = session;
+    next();
     return;
   }
-  req.user = session;
-  next();
+  if (verifyBearerExternalKey(req)) {
+    req.user = {
+      uid: 'hub-proxy',
+      email: 'hub@internal',
+      role: 'admin',
+      sid: 'hub-proxy',
+      trusted: true,
+    };
+    next();
+    return;
+  }
+  res.status(401).json({ error: 'Non autenticato' });
 }

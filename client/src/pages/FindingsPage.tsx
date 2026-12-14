@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, ChevronRight, Clock3, Download, EyeOff, Search, ShieldAlert, ShieldCheck, Flag, XCircle } from 'lucide-react';
-import { api } from '../api/client';
+import { api, resolveApiPath } from '../api/client';
 import type { Finding, FindingStats, Severity, TriageStatus, VerifierStatus } from '../types';
 import { Button, Capsule, EmptyState, IconTile, PageHeader, Segmented, cx, tintVar, type Tint } from '../ui';
 
@@ -100,7 +100,7 @@ export function FindingsPage() {
       category: categoryFilter,
       q: searchQuery,
     });
-    window.location.href = `/api/findings/export?${qs.toString()}`;
+    window.location.href = resolveApiPath(`/api/findings/export?${qs.toString()}`);
   }
 
   return (

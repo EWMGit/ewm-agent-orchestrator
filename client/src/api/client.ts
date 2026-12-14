@@ -20,6 +20,43 @@ import type {
 
 export const AUTH_EXPIRED_EVENT = 'ewm:auth-expired';
 
+const ACTIVE_NODE_STORAGE_KEY = 'ewm_active_node_id';
+
+let activeNodeId: string | null = (() => {
+  try {
+    return localStorage.getItem(ACTIVE_NODE_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+})();
+
+export function getActiveNodeId(): string | null {
+  return activeNodeId;
+}
+
+export function setActiveNodeId(id: string | null): void {
+  activeNodeId = id;
+  try {
+    if (id) localStorage.setItem(ACTIVE_NODE_STORAGE_KEY, id);
+    else localStorage.removeItem(ACTIVE_NODE_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function resolveApiPath(path: string): string {
+  if (
+    activeNodeId &&
+    path.startsWith('/api/') &&
+    !path.startsWith('/api/auth') &&
+    !path.startsWith('/api/nodes') &&
+    !path.startsWith('/api/node-proxy')
+  ) {
+    return `/api/node-proxy/${activeNodeId}${path}`;
+  }
+  return path;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -32,7 +69,8 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const targetPath = resolveApiPath(path);
+  const res = await fetch(targetPath, {
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
@@ -42,8 +80,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-    // Sessione scaduta o revocata: l'app torna alla schermata di accesso
-    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+    // Sessione scaduta o revocata (solo per chiamate locali, non proxy verso nodi remoti)
+    if (res.status === 401 && !path.startsWith('/api/auth/') && !targetPath.startsWith('/api/node-proxy/')) {
       window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
     }
     throw new ApiError(body.error || `Errore HTTP ${res.status}`, res.status, Boolean(body.restart));
