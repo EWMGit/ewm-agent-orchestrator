@@ -128,8 +128,8 @@ commercialRouter.post('/cases', async (req, res) => {
   }).strict().safeParse(req.body);
   if (!data.success) return res.status(400).json({ error: 'Controlla ragione sociale e testo.' });
   const { company, evidence, weekly } = data.data;
-  const result = await getPool().query(`INSERT INTO commercial_cases(company,evidence,weekly)
-    VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id`, [company, evidence, weekly]);
+  const result = await getPool().query(`INSERT INTO commercial_cases(company,evidence,weekly,priority)
+    VALUES ($1,$2,$3,4) ON CONFLICT DO NOTHING RETURNING id`, [company, evidence, weekly]);
   if (!result.rowCount) return res.status(409).json({ error: 'Azienda già in coda o monitorata.' });
   res.status(201).json(result.rows[0]);
 });

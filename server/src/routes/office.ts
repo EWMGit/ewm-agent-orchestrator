@@ -74,7 +74,7 @@ office.get('/', async (_req, res) => {
       'SELECT code,buyer,title,published::text,deadline::text,link,queued,deadline>current_date AS upcoming FROM sales_notices ORDER BY published DESC LIMIT 100',
     ),
     db.query(
-      `SELECT id,company,decision,step,assessment,notice,notes->>3 AS proposal,notes->>4 AS verdict,updated FROM commercial_cases WHERE step=5 ORDER BY updated DESC LIMIT 100`,
+      `SELECT id,company,decision,step,assessment,study,notice,notes->>3 AS proposal,notes->>4 AS verdict,updated FROM commercial_cases WHERE step=5 ORDER BY updated DESC LIMIT 100`,
     ),
     db.query("SELECT * FROM sales_actions ORDER BY (status='pending') DESC,created DESC LIMIT 100"),
     db.query(
@@ -199,6 +199,9 @@ office.post('/', async (req, res) => {
         [p.goal, p.territory, p.knowledge, p.revision],
       );
       if (!result.rowCount) return conflict();
+      await client.query(
+        "UPDATE commercial_discovery SET next_run=now(),misses=0,pages='{}',reserve='[]' WHERE id=1",
+      );
       detail = p.goal;
     } else if (p.action === 'scan') {
       const r = await client.query(

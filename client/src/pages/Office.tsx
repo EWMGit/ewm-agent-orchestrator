@@ -37,6 +37,7 @@ type OfficeData = {
     decision: string;
     assessment?: { score: number; issues: string[]; recommendation: string };
     notice?: string;
+    study?: string;
     verdict: string;
     proposal: string;
   }[];
@@ -120,8 +121,8 @@ export function Office() {
               <details className={card} open>
                 <summary className="font-semibold cursor-pointer">Controlli automatici</summary>
                 <p>
-                  Con ricerca autonoma attiva · aziende ogni 6 ore a coda libera · gare ogni 2 ore · posta e
-                  WhatsApp non collegati
+                  Con ricerca autonoma attiva · ricerca continua a coda libera e approfondimenti interni ·
+                  gare ogni 2 ore · posta e WhatsApp non collegati
                 </p>
                 {data.checks.map((j) => (
                   <div key={j.name} className="border-t py-2">
@@ -281,6 +282,12 @@ export function Office() {
                               : c.notice || ''}
                       </summary>
                       <p>{c.verdict}</p>
+                      {c.study && (
+                        <div className="space-y-1">
+                          <strong>Approfondimento interno · da verificare</strong>
+                          <p>{c.study}</p>
+                        </div>
+                      )}
                       {c.assessment?.issues.map((i) => (
                         <p key={i} className="font-semibold">
                           {i}

@@ -73,13 +73,43 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
       1,
     );
     await db.query('UPDATE commercial_cases SET step=5 WHERE discovered_lei IS NOT NULL');
-    assert.equal(await find(), false);
+    assert.equal(await find(), true);
+    assert.equal(
+      (await db.query('SELECT next_run<=now() AS ready FROM commercial_discovery')).rows[0].ready,
+      true,
+    );
     await db.query('UPDATE commercial_discovery SET next_run=now(),cursor_no=0');
     await find();
     assert.equal(
       (await db.query('SELECT * FROM commercial_cases WHERE discovered_lei IS NOT NULL')).rowCount,
       1,
     );
+    await db.query('UPDATE commercial_discovery SET cursor_no=0');
+    let calls = 0;
+    const reserve = () =>
+      commercialStep(() => {}, {
+        ...tools,
+        search: async () => {
+          calls++;
+          return ['A', 'B'].map((letter) => ({
+            ...candidate,
+            title: candidate.title + ' ' + letter,
+            url: candidate.url.slice(0, -1) + letter,
+          }));
+        },
+      });
+    assert.equal(await reserve(), true);
+    await db.query('UPDATE commercial_cases SET step=5 WHERE discovered_lei IS NOT NULL');
+    assert.equal(await reserve(), true);
+    assert.equal(calls, 1);
+    await db.query('UPDATE commercial_cases SET step=5 WHERE discovered_lei IS NOT NULL');
+    await db.query("UPDATE commercial_discovery SET next_run=now()+interval '5 minutes'");
+    const study = () =>
+      commercialStep(() => {}, { ...tools, infer: async () => 'Domande tecniche di prova' });
+    assert.equal(await study(), true);
+    assert.equal(await study(), false);
+    assert.equal((await db.query('SELECT * FROM commercial_cases WHERE study IS NOT NULL')).rowCount, 1);
+    await db.query('UPDATE commercial_discovery SET next_run=now()');
     const { officeCheck } = await import('../orchestrator/checks.js');
     const checks = await db.connect();
     try {
@@ -113,7 +143,7 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
         client,
         () => {},
         async () =>
-          [1, -1].map((d) => ({
+          [1, -1, 2].map((d) => ({
             code: d + 2 + '-2026',
             buyer: 'Gestore ' + d,
             title: 'RFID',
@@ -141,6 +171,20 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
         }),
         true,
       );
+    await db.query("UPDATE commercial_discovery SET next_run=now()+interval '5 minutes'");
+    await db.query('UPDATE system_settings SET paused=true');
+    assert.equal(await find(), false);
+    await db.query('UPDATE system_settings SET paused=false');
+    await db.query('UPDATE commercial_discovery SET enabled=false');
+    assert.equal(await find(), false);
+    await db.query('UPDATE commercial_discovery SET enabled=true');
+    assert.equal(await find(), true);
+    assert.deepEqual(
+      (
+        await db.query('SELECT notice FROM commercial_cases WHERE notice IS NOT NULL ORDER BY notice')
+      ).rows.map((r) => r.notice),
+      ['3-2026', '4-2026'],
+    );
     const express = (await import('express')).default;
     const { office } = await import('../routes/office.js');
     const app = express();

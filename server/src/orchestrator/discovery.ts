@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { queueNotice } from './market.js';
 import { searchGleif } from './commercialSources.js';
 
 const terms = [
@@ -8,30 +9,60 @@ const terms = [
   'igiene ambientale',
   'gestione rifiuti',
   'servizi ecologici',
+  'raccolta differenziata',
+  'servizi di igiene',
+  'nettezza urbana',
+  'gestione ambientale',
+  'servizi di raccolta',
+  'smaltimento rifiuti',
+  'trattamento rifiuti',
+  'recupero rifiuti',
+  'igiene del territorio',
+  'servizi per l’ambiente',
 ];
 
 export async function discover(db: PoolClient, search: typeof searchGleif, report: (role: string) => void) {
   const state = (
-    await db.query(
-      'SELECT cursor_no FROM commercial_discovery WHERE id=1 AND enabled AND next_run<=now() FOR UPDATE SKIP LOCKED',
-    )
+    await db.query(`SELECT d.*, d.next_run<=now() AS ready,lower(o.territory) AS area
+ FROM commercial_discovery d JOIN sales_office o USING(id) WHERE d.id=1 AND enabled`)
   ).rows[0];
   if (!state) return false;
-  const term = terms[state.cursor_no % terms.length];
-  const page = 1 + (Math.floor(state.cursor_no / terms.length) % 5);
-  report('Ricerca autonoma · ' + term);
-  let rows: Awaited<ReturnType<typeof searchGleif>>;
-  try {
-    rows = await search(term, page);
-  } catch {
+  const notice = (
     await db.query(
-      "UPDATE commercial_discovery SET outcome='GLEIF non disponibile',next_run=now()+interval '1 hour' WHERE id=1",
-    );
+      `SELECT * FROM sales_notices n WHERE NOT queued AND deadline>current_date AND checked>now()-interval '3 hours' AND published>=current_date-30
+ AND ($1='' OR strpos(lower(buyer||' '||title||' '||description),$1)>0)
+ AND NOT EXISTS(SELECT 1 FROM commercial_cases c WHERE lower(c.company)=lower(n.buyer) AND (step<5 OR weekly))
+ ORDER BY deadline,published DESC LIMIT 1`,
+      [state.area],
+    )
+  ).rows[0];
+  if (notice && (await queueNotice(db, notice))) {
+    report('Ricerca proattiva · TED ' + notice.code);
+    await db.query("INSERT INTO sales_events(actor,action,detail) VALUES ('Ricerca','Gara in coda',$1)", [
+      notice.code + ' · ' + notice.buyer,
+    ]);
     return true;
   }
-  const area = (await db.query('SELECT territory FROM sales_office')).rows[0].territory.toLowerCase();
+  if (!state.ready) return false;
+  const term = terms[state.cursor_no % terms.length],
+    page = state.pages[term] ?? 1;
+  const area = state.area;
+  let rows: Awaited<ReturnType<typeof searchGleif>> = state.reserve;
+  report('Ricerca autonoma · ' + term + ' · pagina ' + page);
+  if (!rows.length) {
+    try {
+      rows = await search(term, page);
+    } catch {
+      await db.query(
+        "UPDATE commercial_discovery SET outcome='GLEIF non disponibile, passo alle analisi interne',next_run=now()+interval '5 minutes',cursor_no=cursor_no+1 WHERE id=1",
+      );
+      return true;
+    }
+    state.pages[term] = rows.length === 8 ? page + 1 : 1;
+  }
   let outcome = 'Nessuna nuova azienda per «' + term + '»';
-  for (const row of rows) {
+  while (rows.length) {
+    const row = rows.shift()!;
     const lei = row.url.split('/').pop();
     if (
       (area && !row.description.toLowerCase().includes(area)) ||
@@ -43,8 +74,8 @@ export async function discover(db: PoolClient, search: typeof searchGleif, repor
     )
       continue;
     const result = await db.query(
-      `INSERT INTO commercial_cases(company, evidence, discovered_lei, sources)
-      SELECT $1,$2,$3,$4 WHERE NOT EXISTS (SELECT 1 FROM commercial_cases WHERE lower(company)=lower($1))
+      `INSERT INTO commercial_cases(company, evidence, discovered_lei, sources,priority)
+      SELECT $1,$2,$3,$4,-1 WHERE NOT EXISTS (SELECT 1 FROM commercial_cases WHERE lower(company)=lower($1))
         AND NOT EXISTS (SELECT 1 FROM commercial_cases WHERE step<5 AND attempts<3 AND due<=now())
         AND NOT (SELECT paused FROM system_settings WHERE id=1)
       ON CONFLICT DO NOTHING RETURNING id`,
@@ -63,9 +94,17 @@ export async function discover(db: PoolClient, search: typeof searchGleif, repor
       break;
     }
   }
+  const found = outcome.startsWith('In coda');
+  const misses = found ? 0 : state.misses + 1;
+  const pause = misses >= terms.length ? 300 : 0;
   await db.query(
-    "UPDATE commercial_discovery SET cursor_no=cursor_no+$2,next_run=now()+interval '6 hours',outcome=$1 WHERE id=1",
-    [outcome, outcome.startsWith('In coda') ? 0 : 1],
+    `UPDATE commercial_discovery SET cursor_no=cursor_no+$2,next_run=now()+$3*interval '1 second',outcome=$1,
+ reserve=$4,pages=$5,misses=$6 WHERE id=1`,
+    [outcome, rows.length ? 0 : 1, pause, JSON.stringify(rows), state.pages, pause ? 0 : misses],
   );
+  if (found || pause)
+    await db.query("INSERT INTO sales_events(actor,action,detail) VALUES ('Ricerca','GLEIF',$1)", [
+      found ? outcome : 'Giro senza nuovi risultati, riprovo tra 5 minuti',
+    ]);
   return true;
 }
