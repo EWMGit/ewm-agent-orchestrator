@@ -92,7 +92,7 @@ function encryptSecret(plain: string): string {
   return `${iv.toString('base64url')}.${tag.toString('base64url')}.${enc.toString('base64url')}`;
 }
 
-function decryptSecret(blob: string): string {
+export function decryptSecret(blob: string): string {
   if (!blob || !blob.includes('.')) return '';
   const parts = blob.split('.');
   if (parts.length !== 3) return '';

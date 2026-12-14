@@ -4,6 +4,7 @@ import { verifyPassword } from '../auth/session.js';
 import { getConfig } from '../config.js';
 import { getPool } from '../db/pool.js';
 import { orchestratorEngine } from '../orchestrator/engine.js';
+import { COMMERCIAL_TOOLS, executeCommercialTool, isCommercialTool } from '../mcp/commercial.js';
 
 export const mcpRouter = Router();
 
@@ -80,24 +81,37 @@ function isAllowedRedirectUri(uri: string): boolean {
   }
 }
 
-function verifyMcpBearer(req: Request): boolean {
+type McpCaller = { uid: string | null };
+
+/** Restituisce chi chiama (uid per OAuth, null per la chiave statica) oppure null se non autorizzato. */
+function verifyMcpBearer(req: Request): McpCaller | null {
   const auth = req.headers.authorization ?? '';
   const match = auth.match(/^Bearer\s+(.+)$/i);
   const token = match?.[1]?.trim() ?? '';
-  if (!token) return false;
+  if (!token) return null;
 
   // 1. Accetta OAuth access_token firmato da /oauth/token
   const oauthPayload = verifySignedToken(token);
-  if (oauthPayload && oauthPayload.typ === 'mcp_access') return true;
+  if (oauthPayload && oauthPayload.typ === 'mcp_access') {
+    const uid = typeof oauthPayload.uid === 'string' ? oauthPayload.uid : '';
+    return uid ? { uid } : null;
+  }
 
   // 2. Accetta anche EXTERNAL_API_KEY statica (utile per client MCP che supportano Bearer)
   const staticKey = getConfig().EXTERNAL_API_KEY.trim();
   if (staticKey.length >= 16) {
     const a = Buffer.from(token);
     const b = Buffer.from(staticKey);
-    if (a.length === b.length && crypto.timingSafeEqual(a, b)) return true;
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) return { uid: null };
   }
-  return false;
+  return null;
+}
+
+/** La sezione Commerciale e riservata agli admin, come nel proxy della Dashboard. */
+async function isAdminCaller(caller: McpCaller): Promise<boolean> {
+  if (!caller.uid) return true; // chiave statica EXTERNAL_API_KEY = accesso del proprietario del server
+  const res = await getPool().query<{ role: string }>('SELECT role FROM users WHERE id = $1', [caller.uid]);
+  return res.rows[0]?.role === 'admin';
 }
 
 // === 1. RFC 9728 Protected Resource Metadata ===
@@ -181,7 +195,7 @@ function renderAuthorizeHtml(params: {
 <body>
   <div class="card">
     <h1>Autorizza EWM Agent Orchestrator</h1>
-    <p>Accedi con le tue credenziali admin di <strong>agents.ecowastemanagement.it</strong> per collegare il plugin MCP (lettura riepiloghi/finding + scrittura direttive/triage/pausa).</p>
+    <p>Accedi con le tue credenziali admin di <strong>agents.ecowastemanagement.it</strong> per collegare il plugin MCP (riepiloghi/finding, direttive/triage/pausa e ufficio commerciale: domande ai ruoli AI, opportunita, gare, bozze interne).</p>
     ${params.error ? `<div class="err">${escapeHtml(params.error)}</div>` : ''}
     <form method="POST" action="/oauth/authorize">
       <input type="hidden" name="client_id" value="${escapeHtml(params.clientId)}" />
@@ -442,7 +456,11 @@ const MCP_TOOLS = [
   },
 ];
 
-async function executeMcpTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+async function executeMcpTool(name: string, args: Record<string, unknown>, caller: McpCaller): Promise<unknown> {
+  if (isCommercialTool(name)) {
+    if (!(await isAdminCaller(caller))) return { error: 'La sezione Commerciale e riservata agli admin' };
+    return executeCommercialTool(name, args, caller);
+  }
   const db = getPool();
 
   if (name === 'get_summary') {
@@ -584,7 +602,8 @@ async function executeMcpTool(name: string, args: Record<string, unknown>): Prom
 // === 7. MCP Streamable HTTP Endpoint (/mcp) ===
 mcpRouter.post('/mcp', async (req: Request, res: Response) => {
   const origin = getPublicOrigin(req);
-  if (!verifyMcpBearer(req)) {
+  const caller = verifyMcpBearer(req);
+  if (!caller) {
     res.setHeader(
       'WWW-Authenticate',
       `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`
@@ -620,7 +639,7 @@ mcpRouter.post('/mcp', async (req: Request, res: Response) => {
         result: {
           protocolVersion: '2025-03-26',
           capabilities: { tools: {} },
-          serverInfo: { name: 'ewm-agent-orchestrator', version: '1.0.0' },
+          serverInfo: { name: 'ewm-agent-orchestrator', version: '1.1.0' },
         },
       });
       return;
@@ -632,14 +651,14 @@ mcpRouter.post('/mcp', async (req: Request, res: Response) => {
     }
 
     if (body.method === 'tools/list') {
-      res.json({ jsonrpc: '2.0', id, result: { tools: MCP_TOOLS } });
+      res.json({ jsonrpc: '2.0', id, result: { tools: [...MCP_TOOLS, ...COMMERCIAL_TOOLS] } });
       return;
     }
 
     if (body.method === 'tools/call') {
       const toolName = String(body.params?.name ?? '');
       const toolArgs = (body.params?.arguments as Record<string, unknown>) ?? {};
-      const output = await executeMcpTool(toolName, toolArgs);
+      const output = await executeMcpTool(toolName, toolArgs, caller);
       res.json({
         jsonrpc: '2.0',
         id,
