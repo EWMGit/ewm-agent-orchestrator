@@ -221,4 +221,62 @@ export const api = {
     }),
   cancelTask: (id: string) =>
     request<{ ok: boolean }>(`/api/orchestrator/tasks/${id}`, { method: 'DELETE' }),
+
+  // Multi-server / Sezioni (nodi remoti di agenti)
+  getNodes: () =>
+    request<{
+      nodes: Array<{
+        id: string;
+        name: string;
+        section: string;
+        description: string;
+        base_url: string;
+        has_api_key: boolean;
+        enabled: boolean;
+        created_at: string;
+        live: {
+          reachable: boolean;
+          error?: string;
+          summary: {
+            orchestrator?: {
+              state?: string;
+              paused?: boolean;
+              current_agent?: string | null;
+              active_model?: string;
+              host_load_1m?: number;
+              host_free_ram_gb?: number;
+            };
+            stats?: {
+              verified_open?: number;
+              open_critical?: number;
+              open_high?: number;
+              pending?: number;
+              resolved?: number;
+            };
+            latest_plan?: { strategic_summary?: string } | null;
+          } | null;
+        };
+      }>;
+    }>('/api/nodes'),
+  createNode: (payload: {
+    name: string;
+    section: string;
+    description: string;
+    base_url: string;
+    api_key: string;
+  }) =>
+    request<{ node: { id: string } }>('/api/nodes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteNode: (id: string) =>
+    request<{ ok: boolean }>(`/api/nodes/${id}`, { method: 'DELETE' }),
+  nodeAction: (
+    id: string,
+    payload: { action: 'pause' | 'resume' | 'replan' | 'directive'; directive_text?: string }
+  ) =>
+    request<{ ok: boolean }>(`/api/nodes/${id}/action`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

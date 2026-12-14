@@ -16,6 +16,7 @@ import { externalRouter } from './routes/external.js';
 import { findingsRouter } from './routes/findings.js';
 import { mcpRouter } from './routes/mcp.js';
 import { missionsRouter } from './routes/missions.js';
+import { nodesRouter } from './routes/nodes.js';
 import { orchestratorRouter } from './routes/orchestrator.js';
 import { runsRouter } from './routes/runs.js';
 import { registerCodebaseTools } from './tools/codebaseTools.js';
@@ -68,6 +69,7 @@ async function bootstrap(): Promise<void> {
   app.use('/api/control', requireAuth, controlRouter);
   app.use('/api/orchestrator', requireAuth, orchestratorRouter);
   app.use('/api/missions', requireAuth, missionsRouter);
+  app.use('/api/nodes', requireAuth, nodesRouter);
   app.use('/api/agents', requireAuth, agentsRouter);
   app.use('/api/findings', requireAuth, findingsRouter);
   app.use('/api/runs', requireAuth, runsRouter);
