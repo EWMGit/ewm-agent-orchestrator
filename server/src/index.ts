@@ -16,7 +16,7 @@ import { authRouter } from './routes/auth.js';
 import { controlRouter } from './routes/control.js';
 import { externalRouter } from './routes/external.js';
 import { findingsRouter } from './routes/findings.js';
-import { mcpRouter } from './routes/mcp.js';
+import { mcpRouter, mcpVersion } from './routes/mcp.js';
 import { missionsRouter } from './routes/missions.js';
 import { nodesRouter } from './routes/nodes.js';
 import { orchestratorRouter } from './routes/orchestrator.js';
@@ -53,7 +53,7 @@ async function bootstrap(): Promise<void> {
   app.get('/api/health', async (_req, res) => {
     try {
       await getPool().query('SELECT 1');
-      res.json({ ok: true, ts: new Date().toISOString() });
+      res.json({ ok: true, ts: new Date().toISOString(), mcpVersion });
     } catch {
       res.status(503).json({ ok: false });
     }
