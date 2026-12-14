@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { lesson, cautious } from './products.js';
-import type { readContacts } from './commercialSources.js';
+import { relationship, type readContacts } from './commercialSources.js';
 
 const company = z.string().trim().max(180).default('');
 const id = z.string().uuid();
@@ -154,11 +154,26 @@ export async function teamStep(
   try {
     if (role === 3 && t.company) {
       const matches = await tools.contacts(t.company);
-      crm =
-        matches === null
-          ? 'Non disponibile'
-          : 'Corrispondenze esatte per nome (identità da verificare): ' +
-            matches.filter((x) => x.title?.toLowerCase() === t.company.toLowerCase()).length;
+      const exact = matches?.filter((x) => x.title?.toLowerCase() === t.company.toLowerCase());
+      if (!matches) crm = 'Non disponibile';
+      else if (exact?.length === 1 && matches.length < 20) {
+        const h = await relationship(exact[0].id);
+        crm =
+          'Una corrispondenza per nome, identità da confermare. Stato ' +
+          (exact[0].status || 'non indicato') +
+          (h
+            ? ' · ultima attività aggiornata ' +
+              (h.last_activity || 'non disponibile') +
+              ' · follow-up da fare ' +
+              h.pending +
+              ' · prima scadenza ' +
+              (h.next_due || 'non indicata')
+            : ' · storico non disponibile');
+      } else
+        crm =
+          matches.length >= 20
+            ? 'Risultati parziali. Selezione manuale necessaria.'
+            : 'Corrispondenze esatte: ' + exact?.length + '. Non associare automaticamente.';
     }
     output = await tools.infer([
       {
@@ -181,12 +196,10 @@ export async function teamStep(
           pratiche: records,
           gare: notices,
           crm,
-          contributi: t.history
-            .slice(-5)
-            .map((x: any) => ({
-              autore: x.role < 0 ? 'Revisore' : roles[x.role][0],
-              testo: x.text.slice(0, 440),
-            })),
+          contributi: t.history.slice(-5).map((x: any) => ({
+            autore: x.role < 0 ? 'Revisore' : roles[x.role][0],
+            testo: x.text.slice(0, 440),
+          })),
         }),
       },
     ]);
