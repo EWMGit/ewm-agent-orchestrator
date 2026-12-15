@@ -1,3 +1,4 @@
+import {directBrief,digest} from '../orchestrator/directBrief.js';
 import {upkeepOverview,cards} from '../orchestrator/upkeep.js';
 import {whatsappStatus,readWhatsApp} from '../orchestrator/roberto.js';
 import {debriefInput,debrief,meetingPreview} from '../orchestrator/debrief.js';
@@ -147,7 +148,11 @@ office.get('/', async (_req, res) => {
     team: await teamData(db),
     srr: summary((await db.query('SELECT * FROM sales_srr WHERE id=1')).rows[0]),
     catalogue: { edition, products },
-    checks: [...checks.rows, {
+    checks: [{
+      name:'Roberto · Sintesi per la direzione',
+      checked:new Date(), next_run:(await db.query("SELECT upkeep_due FROM commercial_discovery WHERE id=1")).rows[0].upkeep_due,
+      result:await digest(db,1)+'\nChat direzione · scrivi «Rientro» per sette giorni o «Scheda» seguito dal nome azienda.'
+    }, ...checks.rows, {
       name:'Roberto · Manutenzione schede',
       checked:upkeep.last,
       next_run:(await db.query("SELECT upkeep_due FROM commercial_discovery WHERE id=1")).rows[0].upkeep_due,
@@ -282,6 +287,13 @@ office.post('/', async (req, res) => {
     }
   }
   if (p.action === 'chat') {
+    if(p.role===0){
+      const answer=await directBrief(db,p.question);
+      if(answer!==null){
+        await db.query('INSERT INTO sales_messages(role,question,answer) VALUES (0,$1,$2)',[p.question,answer]);
+        return res.json({ok:true});
+      }
+    }
     if (inChat || commercialBusy())
       return res.status(429).json({ error: 'Modello impegnato. Riprova alla fine del passaggio.' });
     inChat = true;

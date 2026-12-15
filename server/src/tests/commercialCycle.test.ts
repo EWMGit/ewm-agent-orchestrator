@@ -315,6 +315,8 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
       assert.equal(state.actions[0].channel,'gara');
       assert.ok(state.checks.some((x:any)=>x.name==='Roberto · Manutenzione schede'));
       assert.equal(await post({action:'companyCards',q:'Gestore'}),200);
+      assert.equal(await post({action:'chat',role:0,question:'Rientro'}),200);
+      assert.match((await db.query('SELECT answer FROM sales_messages ORDER BY id DESC LIMIT 1')).rows[0].answer,/Ultimi 7 giorni/);
       assert.equal(await post({action:'companyCards',q:'',offset:-1}),400);
       assert.equal(await post({action:'caseEvidence',id:state.cases[0].id}),200);
       assert.equal(await post({action:'caseEvidence',id:'invalid'}),400);

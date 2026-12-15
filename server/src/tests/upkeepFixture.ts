@@ -1,3 +1,4 @@
+import {directBrief} from '../orchestrator/directBrief.js';
 import assert from 'node:assert/strict';
 import type { Pool } from 'pg';
 import { readFile } from 'node:fs/promises';
@@ -73,6 +74,12 @@ export async function upkeepFixture(pool: Pool) {
     const result = await upkeepOverview(db);
     assert.equal(downloads, 1);
     assert.equal(result.confirmed, 3);
+    assert.match(await directBrief(db,'Scheda Alfa Uno')??'',/Catania/);
+    assert.match(await directBrief(db,'Scheda Alfa')??'',/Software RFID/);
+    assert.match(await directBrief(db,'Scheda xyz')??'',/Nessuna scheda/);
+    assert.match(await directBrief(db,'Rientro')??'',/3 riscontri documentati nuovi o aggiornati su 2/);
+    assert.match(await directBrief(db,'Riepilogo')??'',/Ultime 24 ore/);
+    assert.equal(await directBrief(db,'Come va?'),null);
     assert.equal(result.reused, 1);
     assert.equal(result.hints, 1);
     assert.equal(result.queued, 0);

@@ -245,11 +245,11 @@ export async function upkeepOverview(db: Db) {
     FROM sales_upkeep WHERE active`)
   ).rows[0];
 }
-export async function cards(db: Db, q: string, offset: number) {
+export async function cards(db: Db, q: string, offset: number, exact=false) {
   const { rows } = await db.query(
     `WITH page AS (
     SELECT label,max(company) company,max(checked) last FROM sales_upkeep
-    WHERE active AND strpos(label,lower(trim($1)))>0 GROUP BY label
+    WHERE active AND CASE WHEN $3::boolean THEN label=lower(trim($1)) ELSE strpos(label,lower(trim($1)))>0 END GROUP BY label
     ORDER BY last DESC NULLS LAST,label LIMIT 11 OFFSET $2)
     SELECT p.*, (SELECT json_agg(t) FROM (SELECT j.kind,j.ref,j.state,j.summary,j.source,j.citation,j.checked,j.due,
       (SELECT json_agg(h) FROM (SELECT recorded,summary,state,source,citation FROM sales_upkeep_changes WHERE work_id=j.id ORDER BY id DESC LIMIT 4) h) history
@@ -257,7 +257,7 @@ export async function cards(db: Db, q: string, offset: number) {
       (SELECT json_agg(a.body) FROM sales_actions a JOIN commercial_cases c ON a.case_id=c.id
          WHERE a.internal AND lower(trim(c.company))=p.label) AS previous
     FROM page p ORDER BY last DESC NULLS LAST,label`,
-    [q, offset],
+    [q, offset,exact],
   );
   return { rows: rows.slice(0, 10), more: rows.length > 10 };
 }
