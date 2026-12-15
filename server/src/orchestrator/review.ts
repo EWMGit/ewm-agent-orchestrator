@@ -8,6 +8,7 @@ export function assess(
     notice?: string;
     award?: string;
     evidence: string;
+    context?: {estrattoPrecedente?:string};
     sources: { url: string; title: string }[];
     notes: string[];
   },
@@ -34,7 +35,8 @@ export function assess(
     );
   if ((!exact && !tender && !awarded) || /^(TPA|ORG|LOT)-\d+$/i.test(c.company)) issues.push('Identità da verificare su una fonte univoca');
   if (c.notice && !current) issues.push(deadline === romeDate(now) ? 'Termine oggi, verificare ora e proroghe' : 'Termine assente, raggiunto o trascorso');
-  if (/sospes|revocat|rettific|annullat|simulat|prova interna/i.test(c.evidence))
+  const evidence=[c.evidence,c.context?.estrattoPrecedente].filter(Boolean).join('\n');
+  if (/sospes|revocat|rettific|annullat|simulat|prova interna/i.test(evidence))
     issues.push('Controllare sospensioni, rettifiche o dati simulati');
   if (crm.includes('non univoco')) issues.push('Abbinamento CRM da verificare');
   if (!crm.startsWith('Possibili corrispondenze')) issues.push('CRM non verificato');
@@ -44,9 +46,9 @@ export function assess(
     issues.push('Azione dichiarata senza riscontro');
   if (!/^RISCONTRO\b/i.test(c.notes.at(-1)?.trim() ?? ''))
     issues.push('Il verificatore richiede approfondimenti');
-  const fit = /rfid|tarip|pesatur|gestionale|digitalizz|software|tracciabilit|contact.center/i.test(
-    c.evidence,
-  );
+  const fit = evidence.split('\n').some(line=>
+    /rfid|tarip|pesatur|gestionale|digitalizz|software|tracciabilit|contact.center/i.test(line) &&
+    !/\b(non|senza|nessun[oa]?|esclus[oaie])\b/i.test(line));
   const score =
     (exact || tender || awarded ? 20 : 0) +
     (current ? 25 : 0) +

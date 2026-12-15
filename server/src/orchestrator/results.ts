@@ -125,9 +125,9 @@ export async function results(db: PoolClient, days: number) {
   const baseline = periods.find((p) => !p.recent),
     current = periods.find((p) => p.recent);
   if (
-    baseline?.finished >= 10 &&
-    current?.finished >= 10 &&
-    baseline.clean / baseline.finished - current.clean / current.finished >= 0.1
+    baseline && current && baseline.clean + baseline.flagged >= 10 &&
+    current.clean + current.flagged >= 10 &&
+    baseline.clean / (baseline.clean + baseline.flagged) - current.clean / (current.clean + current.flagged) >= 0.1
   )
     suggestions.push(
       'La quota di pratiche senza rilievi è scesa di almeno 10 punti. Confrontare le fonti e i requisiti mancanti nei due periodi.',

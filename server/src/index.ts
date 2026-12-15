@@ -1,4 +1,4 @@
-import {modelTestStatus,syntheticResults} from './orchestrator/modelTest.js';
+import {modelTestStatus} from './orchestrator/modelTest.js';
 import {memoryCheck,checkSemanticMemory} from './orchestrator/localMemory.js';
 import {voiceCheck,monitorVoice} from './orchestrator/voice.js';
 import {startCapacityChecks} from './orchestrator/capacity.js';
@@ -64,8 +64,8 @@ async function bootstrap(): Promise<void> {
             WHEN bool_or(step>0) THEN 'running'
             ELSE 'queued' END AS comparison FROM sales_replay`);
       res.json({ ok: true, ts: new Date().toISOString(), mcpVersion,
-        release:'commercial-20261215.6',
-        synthetic:cfg.SEED_DEFAULT_MISSION ? undefined : {stage:modelTestStatus(),scores:await syntheticResults(getPool())}, memoryCheck:memoryCheck(), audioCheck:cfg.COMMERCIAL_VOICE ? voiceCheck() : 'disabled', meetingCheck:cfg.SEED_DEFAULT_MISSION ? undefined : debriefStatus(), comparison:status.rows[0].comparison });
+        release:'commercial-20261215.7',
+        synthetic:cfg.SEED_DEFAULT_MISSION ? undefined : {stage:modelTestStatus()}, memoryCheck:memoryCheck(), audioCheck:cfg.COMMERCIAL_VOICE ? voiceCheck() : 'disabled', meetingCheck:cfg.SEED_DEFAULT_MISSION ? undefined : debriefStatus(), comparison:status.rows[0].comparison });
     } catch {
       res.status(503).json({ ok: false });
     }

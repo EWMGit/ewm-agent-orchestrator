@@ -1,3 +1,4 @@
+import {attachExcerpt,promptEvidence} from './excerpts.js';
 import {modelStep} from './modelTest.js';
 import { testDebriefOnce } from './debrief.js';
 import { replayStep } from './replay.js';
@@ -23,7 +24,7 @@ export const roles = [
   ],
   [
     'Ricerca aziende e opportunità',
-    'Sei Laura. Cerca fatti citabili, distingui gare da esiti. Le notizie sono indizi, mai prove. Distingui aggiudicatari da gestori in servizio e corrispondenze GLEIF da omonimi. Indica cosa manca per qualificare il gestore.',
+    'Sei Laura. Cerca fatti citabili, distingui gare da esiti. Le notizie sono indizi, mai prove. Riporta pagina e numero fonte per i passaggi citati. Nei documenti con più lotti non attribuire al soggetto gli altri lotti. Distingui aggiudicatari da gestori in servizio e corrispondenze GLEIF da omonimi. Indica cosa manca per qualificare il gestore.',
   ],
   [
     'Analisi gare e capitolati',
@@ -58,10 +59,11 @@ export async function enrichForRetry(item: Case, read = noticePdf) {
   if (!item.notice && !item.award) return false;
   const code = item.notice || item.award!;
   if (!/^\d+-\d{4}$/.test(code)) return false;
-  const excerpt = (await read(code).catch(() => '')).trim();
+  const excerpt = (await read(code,item.evidence.includes("Estratto avviso TED")?item.evidence:"").catch(() => '')).trim();
   if (excerpt.length < 100 || item.evidence.includes(excerpt)) return false;
-  const next = item.evidence.slice(0,550) + '\nEstratto avviso TED (non capitolato integrale)\n' + excerpt;
-  if (next.slice(0,2200) === item.evidence.slice(0,2200)) return false;
+  const next=attachExcerpt(item.evidence,excerpt);
+  if(promptEvidence(next)===promptEvidence(item.evidence))return false;
+  item.context={...item.context,estrattoPrecedente:promptEvidence(item.evidence)};
   item.evidence = next;
   return true;
 }
@@ -102,13 +104,14 @@ export function promptFor(item: Case, crm: string) {
         incarico: item.context
           ? {
               ...item.context,
+              estrattoPrecedente:item.context.estrattoPrecedente?.slice(-650),
               modules: item.step === 2 ? item.context.modules : undefined,
               knowledge: item.step === 2 ? item.context.knowledge?.slice(0, 500) : undefined,
               history: item.context.history?.slice(0, 1),
             }
           : undefined,
         correzione: item.feedback,
-        estratto: item.evidence.slice(0, 2200),
+        estratto: promptEvidence(item.evidence),
         fonti: item.sources.map((s, i) => [i + 1, s.title.slice(0, 75), s.description.slice(0, 90)]),
         crm,
         pareri: item.notes.map((n) => visibleNote(n).slice(0, 340)),
@@ -386,15 +389,17 @@ export async function commercialStep(report: (role: string) => void, tools = ser
             ).rows[0];
             deadline = notice?.deadline ?? null;
             item.context.termineTED = deadline;
-            if (item.step === 2 && tools === services) {
+            if (item.step === 1 && tools === services && !item.context.estrattoPrecedente) {
               const excerpt = await noticePdf(item.notice).catch(() => '');
               if (excerpt)
-                item.evidence =
-                  item.evidence.slice(0, 550) +
-                  '\nEstratto avviso TED (non capitolato integrale)\n' +
-                  excerpt;
+                item.evidence = attachExcerpt(item.evidence,excerpt);
               else item.context.pdf = 'PDF non disponibile, solo descrizione TED';
             }
+          }
+          if(item.step===1 && tools===services && !item.context.estrattoPrecedente && item.award && /^\d{1,8}-\d{4}$/.test(item.award)) {
+            const excerpt=await noticePdf(item.award).catch(()=>'');
+            if(excerpt)item.evidence=attachExcerpt(item.evidence,excerpt);
+            else item.context.pdf='Avviso di aggiudicazione non disponibile in PDF';
           }
           item.context.edition = edition;
           item.context.modules = selectProducts(topic(item)).map((x) => x.id);

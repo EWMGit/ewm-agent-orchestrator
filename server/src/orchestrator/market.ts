@@ -1,3 +1,4 @@
+import { pageExcerpts } from './excerpts.js';
 import { romeDate } from './romeDate.js';
 import { execFile } from 'node:child_process';
 import type { PoolClient } from 'pg';
@@ -121,7 +122,7 @@ export async function queueNotice(db: Pick<PoolClient, 'query'>, n: any) {
   );
   return Boolean(r.rowCount);
 }
-export async function pdfText(data: Buffer) {
+export async function pdfText(data: Buffer, previous='') {
   if (data.length > 8000000 || data.subarray(0, 5).toString() !== '%PDF-') throw Error('PDF non valido');
   return new Promise<string>((resolve, reject) => {
     const child = execFile(
@@ -135,23 +136,14 @@ export async function pdfText(data: Buffer) {
       },
       (err, out) => {
         if (err || !out.trim()) return reject(Error('PDF senza testo leggibile'));
-        const lines = out
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        const hits = lines.filter((l) =>
-          /rfid|tarip|centro di raccolta|scadenza|termine|software|digitalizz|tracciabilit|informatizz|arera|pesatur|applicazion/i.test(
-            l,
-          ),
-        );
-        resolve([...new Set([...hits, ...lines])].join('\n').replaceAll('\0', '').slice(0, 1600));
+        try {resolve(pageExcerpts(out, previous));} catch(e){reject(e);}
       },
     );
     child.stdin?.on('error', () => {});
     child.stdin?.end(data);
   });
 }
-export async function noticePdf(code: string) {
+export async function noticePdf(code: string, previous='') {
   if (!/^\d{1,8}-\d{4}$/.test(code)) throw Error('Codice TED');
   const r = await fetch(tedLink(code).replace('/html', '/pdf'), {
     redirect: 'error',
@@ -171,7 +163,7 @@ export async function noticePdf(code: string) {
     }
     chunks.push(Buffer.from(value));
   }
-  return pdfText(Buffer.concat(chunks));
+  return pdfText(Buffer.concat(chunks), previous);
 }
 export async function webSources(company: string) {
   const key = getConfig().BRAVE_SEARCH_API_KEY;

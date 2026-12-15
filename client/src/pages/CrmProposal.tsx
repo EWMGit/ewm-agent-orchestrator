@@ -1,3 +1,4 @@
+import {ContactSummary} from './ContactSummary';
 import { useState } from 'react';
 import { api } from '../api/client';
 import { Button, Banner } from '../ui';
@@ -151,6 +152,7 @@ export function CrmProposal({ seed }: { seed: Seed }) {
           {[contact.kind, contact.company, contact.email].filter(Boolean).join(' · ')}
           <br />
           <small>{contact.id}</small>
+          <ContactSummary key={contact.id} id={contact.id} title={contact.title}/>
         </div>
       )}
       {(contact || results || adding) && (

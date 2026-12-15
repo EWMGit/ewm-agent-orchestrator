@@ -19,3 +19,12 @@ test('il confronto penalizza lo sconto registrato come impegno e le omissioni',(
     {points:2,total:3,extra:0});
   assert.equal(examples.flat().length,15);
 });
+import {meetingPreview} from '../orchestrator/debrief.js';
+test('il resoconto mantiene anche le frasi omesse, le condizioni e la punteggiatura originale',()=>{
+  const text='Non invio la bozza. A chi la mando? Richiamo venerdì. Conferma se accetta.';
+  const preview=meetingPreview(text,{esito:[],richieste:[],daChiarire:[],
+    impegni:['Non invio la bozza','Richiamo venerdì','Conferma se accetta.']});
+  assert.deepEqual(preview.impegni,['Richiamo venerdì.']);
+  assert.deepEqual(preview.daVerificare,['Non invio la bozza.','A chi la mando?','Conferma se accetta.']);
+  assert.equal(Object.values(preview).flat().length,4);
+});

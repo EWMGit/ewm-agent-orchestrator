@@ -1,3 +1,4 @@
+import { CaseEvidence } from './CaseEvidence';
 import { Debrief } from './Debrief';
 import { VoiceDraft } from './VoiceDraft';
 import { Results } from './Results';
@@ -5,7 +6,7 @@ import { CrmProposal, type Seed } from './CrmProposal';
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { Button, Banner, Section } from '../ui';
-const names = ['Direzione', 'Ricerca', 'Tecnico gare', 'CRM e relazioni', 'Verificatore'];
+const names = ['Roberto · Direzione commerciale', 'Laura · Ricerca di mercato', 'Maria · Analisi tecnica e gare', 'Mimmo · CRM e relazioni', 'Verificatore · Controllo qualità'];
 const sections = [
   'Direzione',
   'Gare TED',
@@ -29,7 +30,15 @@ type Briefing = {
   urgent: number; blocked: number; missing: number; reviewed: number;
   notices: {code: string; buyer: string; title: string; day: string}[];
 };
-function DailyBrief({b, open}: {b: Briefing; open: (tab: number) => void}) {
+function DailyBrief({b, open,crm}: {b: Briefing; open: (tab: number) => void;crm:boolean}) {
+  const [due,update]=useState<{contacts:number;overdue:number;today:number;undated:number}|null>();
+  useEffect(()=>{
+    if(!crm)return;
+    let active=true;
+    void api.office<NonNullable<typeof due>>({action:'dueContacts',day:b.today})
+      .then(x=>{if(active)update(x);}).catch(()=>{if(active)update(null);});
+    return ()=>{active=false;};
+  },[b.checked,crm,b.today]);
   return (
     <section className={card} aria-label="Riepilogo commerciale">
       <div className="flex flex-wrap justify-between gap-2">
@@ -46,6 +55,9 @@ function DailyBrief({b, open}: {b: Briefing; open: (tab: number) => void}) {
           </button>
         ))}
       </div>
+      {crm && (due ? <button className="block text-left underline" onClick={()=>open(4)}>
+        Eco CRM · {due.contacts} contatti con follow-up aperti · {due.overdue} in ritardo · {due.today} in scadenza oggi · {due.undated} senza data
+      </button> : <p>{due===null?'Riepilogo CRM non disponibile':'Lettura delle scadenze CRM…'}</p>)}
       {b.replay?.map(r => <div key={r.sample} className="text-sm">
         <strong>{r.sample==='review'?'Riesame del 14 dicembre':'Campione di controllo'}</strong>
         {' · '}{r.done}/{r.total} completate · {r.clean} senza rilievi · {r.failed} errori
@@ -262,7 +274,10 @@ export function Office() {
               ) : (
                 'Incarichi non disponibili su questo nodo.'
               ))}
-            {tab === 0 && data.briefing && <DailyBrief b={data.briefing} open={setTab} />}
+            {tab === 0 && data.briefing && <DailyBrief b={data.briefing} crm={data.crm} open={n=>{
+                setTab(n);
+                if(n===4){follow(undefined);void act({action:'followups'});}
+              }} />}
             {tab === 0 && data.srr && (
               <div className={card}>
                 <strong>
@@ -470,6 +485,7 @@ export function Office() {
                               : c.notice || ''}
                       </summary>
                       <p>{c.verdict}</p>
+                      <CaseEvidence id={c.id}/>
                       {c.modules?.length ? (
                         <div className="space-y-2">
                           <p className="text-label-2">
@@ -694,7 +710,7 @@ export function Office() {
             {tab === 4 && (
               <>
                 <Button disabled={busy || !data.crm} onClick={() => act({ action: 'followups' })}>
-                  Leggi follow-up aperti da Eco CRM
+                  Leggi i primi 30 contatti per scadenza
                 </Button>
                 {rows?.length === 0 && <p>Nessun follow-up aperto.</p>}
                 {rows?.map((r) => (

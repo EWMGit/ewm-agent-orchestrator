@@ -129,3 +129,15 @@ export async function crmCard(id: string) {
   if (!result.rows.length) return null;
   return { ...result.rows[0], relationship: await relationship(id) };
 }
+
+// The read view contains one row per contact, not one row per individual task.
+export async function dueContacts(today:string) {
+  if(!(await checkCrmRead()))throw Error('Eco CRM non configurato');
+  const result=await crmPool().query(
+    `SELECT count(*)::int AS contacts,
+        count(*) FILTER(WHERE next_due::date < $1::date)::int AS overdue,
+        count(*) FILTER(WHERE next_due::date = $1::date)::int AS today,
+        count(*) FILTER(WHERE next_due IS NULL)::int AS undated
+     FROM ewm_commercial.relationships WHERE pending>0`,[today]);
+  return result.rows[0];
+}

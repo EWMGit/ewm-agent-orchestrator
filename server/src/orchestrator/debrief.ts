@@ -59,3 +59,21 @@ export async function testDebriefOnce() {
   }catch{probe='unavailable';}
   return true;
 }
+
+// Keep the unfiltered benchmark comparable. Only the review preview adds these safeguards.
+export function meetingPreview(text:string, extracted:z.output<typeof answer>) {
+  const sources=text.replace(/([.!?])\s+/gu,'$1\n').split(/\n+/u).map(normalize).filter(Boolean);
+  const key=(line:string)=>normalize(line).replace(/[.!?]$/u,'');
+  const seen=new Set<string>();
+  const output={esito:[] as string[],richieste:[] as string[],impegni:[] as string[],
+    daChiarire:[] as string[],daVerificare:[] as string[]};
+  for(const sentence of sources){
+    const labels=fields.filter(field=>extracted[field].some(line=>key(sentence)===key(line)));
+    const label=labels[0];
+    const uncertain=label==='impegni' && /\b(non|nessun[ao]?|forse|eventualmente|potrebbe|chiede|vorrebbe|se)\b|\?$/iu.test(sentence);
+    if(labels.length!==1||uncertain||seen.has(key(sentence)))output.daVerificare.push(sentence);
+    else output[label].push(sentence);
+    seen.add(key(sentence));
+  }
+  return output;
+}

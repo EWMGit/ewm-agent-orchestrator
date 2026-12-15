@@ -283,6 +283,9 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
         ).status;
       const state = (await (await fetch(url)).json()) as any;
       assert.ok(state.catalogue.products.length >= 38);
+      assert.equal(await post({action:'caseEvidence',id:state.cases[0].id}),200);
+      assert.equal(await post({action:'caseEvidence',id:'invalid'}),400);
+      assert.equal(await post({action:'dueContacts',day:'2026-02-31'}),400);
       assert.ok(
         state.cases.some(
           (x: any) =>

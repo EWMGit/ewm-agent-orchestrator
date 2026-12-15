@@ -49,3 +49,8 @@ test('memoria locale con recupero lessicale se il modello non risponde',async()=
   assert.equal(lexical[0].nota,'precedente');
   assert.equal(cosine([0,0],[0,0]),0);
 });
+test('un requisito escluso non aumenta il punteggio e una rettifica precedente resta visibile',()=>{
+  const result=assess({...item,evidence:'Non è richiesto RFID',context:{estrattoPrecedente:'Rettifica del lotto'}},crm,null);
+  assert.equal(result.score,20);
+  assert.match(result.issues.join(' '),/rettifiche/);
+});

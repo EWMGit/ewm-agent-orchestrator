@@ -4,7 +4,7 @@ import {Button,Banner} from '../ui';
 import {VoiceDraft} from './VoiceDraft';
 import type {Seed} from './CrmProposal';
 
-const labels={esito:'Esito',richieste:'Richieste del cliente',impegni:'Impegni',daChiarire:'Da chiarire'};
+const labels={esito:'Esito',richieste:'Richieste del cliente',impegni:'Impegni',daChiarire:'Da chiarire',daVerificare:'Da verificare'};
 type Group=keyof typeof labels;
 export function Debrief({voice,prepare}:{voice:boolean;prepare:(s:Seed)=>void}) {
   const [text,setText]=useState('');
@@ -16,7 +16,7 @@ export function Debrief({voice,prepare}:{voice:boolean;prepare:(s:Seed)=>void}) 
     setBusy(true);setError('');setNote('');
     try {
       const result=await api.office<Record<Group,string[]>>({action:'debrief',text});
-      setNote((Object.keys(labels) as Group[]).filter(key=>result[key].length)
+      setNote((Object.keys(labels) as Group[]).filter(key=>result[key]?.length)
         .map(key=>labels[key]+'\n'+result[key].map(line=>'• '+line).join('\n')).join('\n\n'));
     } catch (e){setError(e instanceof Error?e.message:'Riepilogo non disponibile');}
     finally {setBusy(false);}
