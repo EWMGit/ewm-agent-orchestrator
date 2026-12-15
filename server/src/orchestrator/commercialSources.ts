@@ -1,3 +1,4 @@
+import {romeDate} from './romeDate.js';
 import fs from 'node:fs';
 import pg from 'pg';
 import { z } from 'zod';
@@ -140,4 +141,31 @@ export async function dueContacts(today:string) {
         count(*) FILTER(WHERE next_due IS NULL)::int AS undated
      FROM ewm_commercial.relationships WHERE pending>0`,[today]);
   return result.rows[0];
+}
+
+// A missing CRM grant must not hide the rest of the contact card.
+export const timelineSql = `
+  (SELECT kind,due::text AS day,start_time,channel,title,status
+   FROM ewm_commercial.timeline WHERE contact_id=$1 AND kind='activity' AND due<=$2::date
+   ORDER BY due DESC,start_time DESC NULLS LAST,title LIMIT 10)
+  UNION ALL
+  (SELECT kind,due::text AS day,start_time,channel,title,status
+   FROM ewm_commercial.timeline WHERE contact_id=$1 AND kind='event' AND due>=$2::date
+   ORDER BY due,start_time NULLS LAST,title LIMIT 5)
+  UNION ALL
+  (SELECT kind,due::text AS day,start_time,channel,title,status
+   FROM ewm_commercial.timeline WHERE contact_id=$1 AND kind='event' AND due<$2::date
+   ORDER BY due DESC,start_time DESC NULLS LAST,title LIMIT 3)`;
+
+export async function contactHistory(id:string) {
+  const card=await crmCard(id);
+  if(!card)return null;
+  try {
+    const db=crmPool();
+    const allowed=await db.query(`SELECT current_setting('transaction_read_only')='on'
+      AND NOT has_table_privilege(current_user,to_regclass('ewm_commercial.timeline'),'INSERT,UPDATE,DELETE') AS safe`);
+    if(!allowed.rows[0]?.safe)return {...card,timeline:null};
+    const timeline=(await db.query(timelineSql,[id,romeDate()])).rows;
+    return {...card,timeline};
+  } catch {return {...card,timeline:null};}
 }

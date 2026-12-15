@@ -416,8 +416,8 @@ export async function commercialStep(report: (role: string) => void, tools = ser
               const h = await relationship(exact[0].id);
               if (h)
                 crm +=
-                  ' · riscontro esatto per nome da confermare · ultima attività aggiornata ' +
-                  (h.last_activity ?? 'ignota') +
+                  ' · riscontro esatto per nome da confermare · ultimo aggiornamento dello storico (non data del contatto) ' +
+                  (h.last_activity ?? 'ignoto') +
                   ' · follow-up aperti ' +
                   h.pending +
                   ' · scadenza ' +

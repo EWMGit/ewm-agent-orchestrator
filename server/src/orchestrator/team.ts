@@ -154,7 +154,7 @@ export async function teamStep(
           'Una corrispondenza per nome, identità da confermare. Stato ' +
           (exact[0].status || 'non indicato') +
           (h
-            ? ' · ultima attività aggiornata ' +
+            ? ' · ultimo aggiornamento dello storico (non data del contatto) ' +
               (h.last_activity || 'non disponibile') +
               ' · follow-up da fare ' +
               h.pending +

@@ -3,6 +3,7 @@ import {api} from '../api/client';
 type Card = {
   title:string;status?:string;
   relationship?:{last_activity?:string;next_due?:string;pending:number};
+  timeline?:{kind:'event'|'activity';day:string;start_time:string|null;channel:string;title:string;status:string}[]|null;
   drafts:{kind:string;title:string;created:string}[];
 };
 export function ContactSummary({id,title}:{id:string;title:string}){
@@ -18,8 +19,17 @@ export function ContactSummary({id,title}:{id:string;title:string}){
   const r=detail.relationship;
   return <section className="space-y-1">
     <strong>Eco CRM · {detail.status||'Stato non indicato'}</strong>
-    {r?<p>Ultima attività {r.last_activity||'non indicata'} · {r.pending} follow-up aperti
+    {r?<p>Ultimo aggiornamento attività {r.last_activity||'non indicato'} · {r.pending} follow-up aperti
       {r.pending>0?' · Prima scadenza '+(r.next_due||'da definire'):''}</p>:<p>Storico non disponibile.</p>}
+    {detail.timeline==null?<p>Cronologia dettagliata non disponibile.</p>:
+      !detail.timeline.length?<p>Nessuna attività o appuntamento nel periodo consultato.</p>:
+      (['activity','event'] as const).map(kind=>{
+        const entries=detail.timeline!.filter(t=>t.kind===kind);
+        return entries.length>0&&<details key={kind} open>
+          <summary>{kind==='activity'?'Ultime attività registrate':'Agenda · presenza da confermare'}</summary>
+          {entries.map((t,i)=><p key={i}>{t.day.split('-').reverse().join('/')} {t.start_time} · {t.channel} · {t.title} {t.status&&'· '+t.status}</p>)}
+        </details>;
+      })}
     {!!detail.drafts.length&&<details>
       <summary>Ultime bozze interne aperte · nessuna conferma di invio</summary>
       {detail.drafts.map((d,i)=><p key={i}>{new Date(d.created).toLocaleDateString('it-IT')} · {d.kind} · {d.title}</p>)}

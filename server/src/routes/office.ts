@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { getConfig } from '../config.js';
 import { roles, validDraft, commercialBusy } from '../orchestrator/commercialCycle.js';
-import { crmCard, openFollowups, crmConfigured, dueContacts } from '../orchestrator/commercialSources.js';
+import { contactHistory, crmCard, openFollowups, crmConfigured, dueContacts } from '../orchestrator/commercialSources.js';
 import { pdfText, queueNotice } from '../orchestrator/market.js';
 import { ollamaClient } from '../llm/ollamaClient.js';
 
@@ -170,12 +170,12 @@ office.post('/', async (req, res) => {
       .json({ error: 'Stato cambiato, azione duplicata o pratica non idonea. Aggiorna la vista.' });
   if (p.action === 'contactSummary') {
     try {
-      const contact=await crmCard(p.id);
+      const contact=await contactHistory(p.id);
       if(!contact)return res.sendStatus(404);
       const drafts=await db.query(`SELECT created,draft->>'kind' AS kind,left(draft->>'title',140) AS title
         FROM sales_crm_drafts WHERE archived IS NULL AND draft->>'contactId'=$1
         ORDER BY created DESC LIMIT 5`,[p.id]);
-      return res.json({title:contact.title,status:contact.status,relationship:contact.relationship,drafts:drafts.rows});
+      return res.json({title:contact.title,status:contact.status,relationship:contact.relationship,timeline:contact.timeline,drafts:drafts.rows});
     } catch {return res.status(503).json({error:'Scheda non disponibile'});}
   }
   if (p.action === 'caseEvidence') {

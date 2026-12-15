@@ -719,8 +719,8 @@ export function Office() {
                       {r.title} · {r.company}
                     </strong>
                     <p>
-                      {r.pending} da fare · Prima scadenza {r.next_due || 'da definire'} · Ultima attività
-                      aggiornata {r.last_activity || 'non disponibile'}
+                      {r.pending} da fare · Prima scadenza {r.next_due || 'da definire'} · Ultimo aggiornamento attività
+                      {r.last_activity || 'non disponibile'}
                     </p>
                     <Button onClick={() => crmDraft({ name: r.title, contact: r, kind: 'manage' })}>
                       Gestisci follow-up
