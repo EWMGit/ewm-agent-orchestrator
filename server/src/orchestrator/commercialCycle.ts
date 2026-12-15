@@ -1,3 +1,4 @@
+import {upkeepStep,sharedPdf,syncUpkeep} from './upkeep.js';
 import {powerRevision,modelBlocked} from '../llm/power.js';
 import {attachExcerpt,promptEvidence} from './excerpts.js';
 import {modelStep} from './modelTest.js';
@@ -272,6 +273,12 @@ export async function commercialStep(report: (role: string) => void, tools = ser
         committed=true;
         return true;
       }
+      if (tools===services && await upkeepStep(client,report)) {
+        if (await paused()) return false;
+        await client.query('COMMIT');
+        committed=true;
+        return true;
+      }
       if (tools === services && await replayStep(client, async (sample, crm) => {
         const text = await services.infer(promptFor(sample, crm), sample.step);
         if (!validDraft(text)) throw Error('Bozza non valida');
@@ -397,14 +404,14 @@ export async function commercialStep(report: (role: string) => void, tools = ser
             deadline = notice?.deadline ?? null;
             item.context.termineTED = deadline;
             if (item.step === 1 && tools === services && !item.context.estrattoPrecedente) {
-              const excerpt = await noticePdf(item.notice).catch(() => '');
+              const excerpt = await sharedPdf(client,item.notice);
               if (excerpt)
                 item.evidence = attachExcerpt(item.evidence,excerpt);
               else item.context.pdf = 'PDF non disponibile, solo descrizione TED';
             }
           }
           if(item.step===1 && tools===services && !item.context.estrattoPrecedente && item.award && /^\d{1,8}-\d{4}$/.test(item.award)) {
-            const excerpt=await noticePdf(item.award).catch(()=>'');
+            const excerpt=await sharedPdf(client,item.award);
             if(excerpt)item.evidence=attachExcerpt(item.evidence,excerpt);
             else item.context.pdf='Avviso di aggiudicazione non disponibile in PDF';
           }
@@ -419,7 +426,7 @@ export async function commercialStep(report: (role: string) => void, tools = ser
                 ? missingCrm
                 : 'Possibili corrispondenze CRM (massimo 20): ' + contacts.length;
             const exact = contacts?.filter((c) => c.title?.toLowerCase() === item.company.toLowerCase());
-            if (exact?.length === 1 && tools === services) {
+            if (exact?.length === 1 && contacts && contacts.length<20 && tools === services) {
               const h = await relationship(exact[0].id);
               if (h)
                 crm +=
@@ -492,10 +499,16 @@ export async function commercialStep(report: (role: string) => void, tools = ser
               "INSERT INTO sales_events(case_id,actor,action,detail) VALUES($1,'Direzione','Riesame',$2)",
               [item.id, review.recommendation + ' · ' + review.issues.join(' · ')],
             );
-            if (!review.issues.length)
+            if (item.notice && !review.issues.length && review.score>=65 && deadline)
               await client.query(
-                "INSERT INTO sales_actions(case_id,channel,recipient,body) VALUES($1,'task',$2,$3) ON CONFLICT DO NOTHING",
-                [item.id, item.company, item.notes[3].split('\n').slice(1).join(' ').slice(0, 500)],
+                `INSERT INTO sales_actions(case_id,channel,recipient,body)
+                 SELECT $1,'gara',$2,$3 WHERE NOT EXISTS(
+                  SELECT 1 FROM sales_actions a JOIN commercial_cases c ON c.id=a.case_id
+                  WHERE c.notice=$4 AND a.channel='gara' AND a.status<>'cancelled' AND NOT a.internal)
+                 ON CONFLICT DO NOTHING`,
+                [item.id,item.company,'TED '+item.notice+' · termine riportato '+deadline+
+                  '. Vale la pena dedicare tempo alla valutazione tecnica della gara? '+(item.context.modules??[]).slice(0,3).join(', ')+
+                  ' · Controllare scadenza, lotto e requisiti prima di procedere.',item.notice],
               );
             const existing = await client.query(
               "SELECT 1 FROM sales_latest WHERE lineage=$1 AND stage NOT IN ('reset','qualified')",
@@ -506,7 +519,9 @@ export async function commercialStep(report: (role: string) => void, tools = ser
               : outreachDraft(topic(item), review.score, review.issues, item.notice);
             if (outreach)
               await client.query(
-                "INSERT INTO sales_actions(case_id,channel,recipient,body) VALUES($1,'email',$2,$3) ON CONFLICT DO NOTHING",
+                `INSERT INTO sales_actions(case_id,channel,recipient,body) SELECT $1,'email',$2,$3 WHERE NOT EXISTS(
+                  SELECT 1 FROM sales_actions WHERE lower(recipient)=lower($2) AND channel='email' AND body=$3
+                    AND status IN ('pending','approved','rejected')) ON CONFLICT DO NOTHING`,
                 [item.id, item.company, outreach],
               );
           }
@@ -524,6 +539,7 @@ export async function commercialStep(report: (role: string) => void, tools = ser
               redo ? 'open' : review ? (review.issues.length ? 'blocked' : 'review') : 'open',
             ],
           );
+          if(review&&!redo)await syncUpkeep(client);
           const m = lastInferMetrics as InferMetrics | null;
           await client.query(
             `INSERT INTO commercial_runs (agent_name, cycle_order, target_label, status, model_used, prompt_tokens, output_tokens, prefill_ms, eval_ms, tokens_per_sec, started_at, finished_at)

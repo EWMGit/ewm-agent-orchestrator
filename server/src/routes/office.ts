@@ -1,3 +1,4 @@
+import {upkeepOverview,cards} from '../orchestrator/upkeep.js';
 import {whatsappStatus,readWhatsApp} from '../orchestrator/roberto.js';
 import {debriefInput,debrief,meetingPreview} from '../orchestrator/debrief.js';
 import { voiceInput, transcript, voiceCheck } from '../orchestrator/voice.js';
@@ -28,6 +29,7 @@ export const office = Router();
 const id = z.string().uuid();
 const input = z.discriminatedUnion('action', [
   voiceInput,
+  z.object({action:z.literal('companyCards'),q:z.string().trim().max(180),offset:z.number().int().min(0).max(1000000).default(0)}).strict(),
   z.object({action:z.literal('contactSummary'),id}).strict(),
   z.object({action:z.literal('caseEvidence'),id}).strict(),
   z.object({action:z.literal('dueContacts'),day:z.string().date()}).strict(),
@@ -116,7 +118,7 @@ office.get('/', async (_req, res) => {
       `SELECT id,company,decision,step,assessment,study,notice,context->'modules' AS modules,context->>'edition' AS edition,notes->>3 AS proposal,notes->>4 AS verdict,updated FROM commercial_cases WHERE step=5 ORDER BY updated DESC LIMIT 100`,
     ),
     db.query(
-      "SELECT a.*,EXISTS(SELECT 1 FROM commercial_cases c WHERE c.id=a.case_id AND c.step=5 AND c.decision='review' AND (c.notice IS NULL OR EXISTS (SELECT 1 FROM sales_notices n WHERE n.code=c.notice AND n.deadline>current_date))) AS eligible FROM sales_actions a ORDER BY (a.status='pending') DESC,eligible DESC,a.created DESC LIMIT 100",
+      "SELECT a.*,EXISTS(SELECT 1 FROM commercial_cases c WHERE c.id=a.case_id AND c.step=5 AND c.decision='review' AND (c.notice IS NULL OR EXISTS (SELECT 1 FROM sales_notices n WHERE n.code=c.notice AND n.deadline>current_date))) AS eligible FROM sales_actions a LEFT JOIN commercial_cases ac ON ac.id=a.case_id LEFT JOIN sales_notices an ON an.code=ac.notice WHERE NOT a.internal ORDER BY (a.status='pending') DESC,eligible DESC,an.deadline ASC NULLS LAST,a.created DESC LIMIT 100",
     ),
     db.query(
       'SELECT e.*,c.company FROM sales_events e LEFT JOIN commercial_cases c ON e.case_id=c.id ORDER BY e.id DESC LIMIT 50',
@@ -130,9 +132,12 @@ office.get('/', async (_req, res) => {
     ),
     db.query('SELECT name,checked,next_run,result FROM sales_checks ORDER BY minutes'),
   ]);
+  const upkeep=await upkeepOverview(db);
+  const whatsapp=await whatsappStatus(db,readWhatsApp());
   res.json({
     voice: getConfig().COMMERCIAL_VOICE && voiceCheck()==='passed' && _req.user?.uid !== 'hub-proxy',
-    whatsapp: await whatsappStatus(db,readWhatsApp()),
+    upkeep,
+    whatsapp,
     briefing: await briefing(db),
     crmDrafts: (
       await db.query(
@@ -142,7 +147,12 @@ office.get('/', async (_req, res) => {
     team: await teamData(db),
     srr: summary((await db.query('SELECT * FROM sales_srr WHERE id=1')).rows[0]),
     catalogue: { edition, products },
-    checks: checks.rows,
+    checks: [...checks.rows, {
+      name:'Roberto · Manutenzione schede',
+      checked:upkeep.last,
+      next_run:(await db.query("SELECT upkeep_due FROM commercial_discovery WHERE id=1")).rows[0].upkeep_due,
+      result:upkeep.companies+' schede · '+upkeep.confirmed+' riscontri documentati · '+upkeep.hints+' corrispondenze CRM da confermare · '+upkeep.queued+' controlli in coda · '+upkeep.gaps+' lacune · '+upkeep.reused+' letture riutilizzate · '+upkeep.reclassified+' ricerche interne tolte dalle approvazioni · WhatsApp '+(whatsapp.halted?'sospeso':whatsapp.configured?'configurato':'da collegare')+' · '+whatsapp.used+'/'+whatsapp.limit+' invii impegnati'
+    }],
     awards: awards.rows,
     settings: settings.rows[0],
     notices: notices.rows,
@@ -170,6 +180,7 @@ office.post('/', async (req, res) => {
     res
       .status(409)
       .json({ error: 'Stato cambiato, azione duplicata o pratica non idonea. Aggiorna la vista.' });
+  if (p.action === 'companyCards')return res.json(await cards(db,p.q,p.offset));
   if (p.action === 'contactSummary') {
     try {
       const contact=await contactHistory(p.id);
@@ -345,7 +356,7 @@ office.post('/', async (req, res) => {
       caseId: string | null = null;
     if (p.action === 'propose' || p.action === 'decide') {
       const lock = await client.query(
-        `SELECT id FROM commercial_cases c WHERE id=${p.action === 'propose' ? '$1' : '(SELECT case_id FROM sales_actions WHERE id=$1)'} AND decision='review' AND step=5 AND (notice IS NULL OR EXISTS (SELECT 1 FROM sales_notices n WHERE n.code=c.notice AND n.deadline>current_date)) FOR UPDATE`,
+        `SELECT id FROM commercial_cases c WHERE id=${p.action === 'propose' ? '$1' : '(SELECT case_id FROM sales_actions WHERE id=$1 AND NOT internal)'} AND decision='review' AND step=5 AND (notice IS NULL OR EXISTS (SELECT 1 FROM sales_notices n WHERE n.code=c.notice AND n.deadline>current_date)) FOR UPDATE`,
         [p.id],
       );
       if (!lock.rowCount) return conflict();
@@ -428,7 +439,7 @@ office.post('/', async (req, res) => {
       );
       if (!r.rowCount) return conflict();
       await client.query(
-        "UPDATE sales_actions SET status='cancelled',reviewed=now() WHERE case_id=$1 AND status='pending'",
+        "UPDATE sales_actions SET status='cancelled',reviewed=now() WHERE case_id=$1 AND NOT internal AND status='pending'",
         [p.id],
       );
       if (p.decision === 'rework') {
@@ -457,7 +468,7 @@ office.post('/', async (req, res) => {
       detail = 'Bozza ' + p.channel;
     } else {
       const result = await client.query(
-        `UPDATE sales_actions SET status=$2,reviewed=now(),reviewer=$3,reason=$4 WHERE id=$1 AND status='pending' AND EXISTS (SELECT 1 FROM commercial_cases WHERE id=sales_actions.case_id AND decision='review') RETURNING case_id`,
+        `UPDATE sales_actions SET status=$2,reviewed=now(),reviewer=$3,reason=$4 WHERE id=$1 AND NOT internal AND status='pending' AND EXISTS (SELECT 1 FROM commercial_cases WHERE id=sales_actions.case_id AND decision='review') RETURNING case_id`,
         [p.id, p.approve ? 'approved' : 'rejected', actor, p.reason],
       );
       if (!result.rowCount) return conflict();

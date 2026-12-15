@@ -284,6 +284,7 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
     } finally {
       check.release();
     }
+    await (await import('./upkeepFixture.js')).upkeepFixture(db);
     const express = (await import('express')).default;
     const { office } = await import('../routes/office.js');
     const app = express();
@@ -310,6 +311,11 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
         ).status;
       const state = (await (await fetch(url)).json()) as any;
       assert.ok(state.catalogue.products.length >= 38);
+      assert.ok(state.upkeep.companies>0);
+      assert.equal(state.actions[0].channel,'gara');
+      assert.ok(state.checks.some((x:any)=>x.name==='Roberto · Manutenzione schede'));
+      assert.equal(await post({action:'companyCards',q:'Gestore'}),200);
+      assert.equal(await post({action:'companyCards',q:'',offset:-1}),400);
       assert.equal(await post({action:'caseEvidence',id:state.cases[0].id}),200);
       assert.equal(await post({action:'caseEvidence',id:'invalid'}),400);
       assert.equal(await post({action:'dueContacts',day:'2026-02-31'}),400);

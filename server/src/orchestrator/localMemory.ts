@@ -62,7 +62,16 @@ export async function recall(db: Pool | PoolClient, name: string, role: number, 
        FROM eligible) ranked WHERE pos<=16 ORDER BY pos,scope`,[name,role,query]);
   const model=getConfig().COMMERCIAL_EMBED_MODEL;
   const enabled=model && (model!=='ewm-e5-local' || memoryCheck()==='passed');
-  return rankNotes(rows,query,enabled ? localEmbed(model) : undefined);
+  const notes=await rankNotes(rows,query,enabled ? localEmbed(model) : undefined);
+  if(!name.trim())return notes;
+  const facts=await db.query(`SELECT j.id::text, 'riscontro documentale' AS scope,
+    left(j.summary,215)||' · '||j.checked::date::text||' · '||j.source AS nota
+    FROM sales_upkeep j JOIN commercial_cases c ON c.id=j.case_id
+    WHERE j.active AND j.label=lower(trim($1)) AND j.state='confirmed' AND j.due>now()
+    AND c.decision IN ('review','blocked','monitor') AND j.source IS NOT NULL
+    ORDER BY j.checked DESC LIMIT 2`,[name]);
+  return [...notes,...facts.rows];
+
 }
 
 let memoryStatus: 'disabled'|'waiting'|'passed'|'fallback'='disabled';

@@ -131,7 +131,7 @@ async function body(db: Pool, action: Action, at: Date) {
   return (
     'Roberto · ' +
     (action === 'morning' ? 'Buongiorno! ' : '') +
-    'Gare entro dopodomani ' +
+    'Riscontri da fonti ufficiali aggiornati nelle ultime 24 ore · '+b.changes+'. Gare entro dopodomani ' +
     b.due +
     ' (oggi ' +
     b.urgent +

@@ -1,3 +1,4 @@
+import {CompanyCards,type Upkeep} from './CompanyCards';
 import { CaseEvidence } from './CaseEvidence';
 import { Debrief, type MeetingContext } from './Debrief';
 import { VoiceDraft } from './VoiceDraft';
@@ -22,6 +23,7 @@ const sections = [
   'Eco CRM',
   'Risultati e strategia',
   'Dopo incontro',
+  'Schede azienda',
 ];
 const stamp = (v: string) => new Date(v).toLocaleString('it-IT');
 type Briefing = {
@@ -79,6 +81,7 @@ function DailyBrief({b, open,crm}: {b: Briefing; open: (tab: number) => void;crm
   );
 }
 type OfficeData = {
+  upkeep?: Upkeep;
   whatsapp?: {configured:boolean; halted:boolean; used:number; limit:number; available:number; recipients:number; delivered:number};
   briefing?: Briefing;
   voice?: boolean;
@@ -165,6 +168,7 @@ export function Office() {
     prepare(value);
     setTab(11);
   }
+  const [allActions,expand]=useState(false);
   const [tab, setTab] = useState(0),
     [data, set] = useState<OfficeData>(),
     [msg, message] = useState(''),
@@ -186,7 +190,7 @@ export function Office() {
       if (!document.hidden)
         void api
           .office<OfficeData>()
-          .then((x) => set((old) => (old ? { ...old, whatsapp: x.whatsapp, team: x.team, srr: x.srr, briefing: x.briefing, actions: x.actions, crmDrafts: x.crmDrafts } : old)))
+          .then((x) => set((old) => (old ? { ...old, upkeep:x.upkeep, whatsapp: x.whatsapp, team: x.team, srr: x.srr, briefing: x.briefing, actions: x.actions, crmDrafts: x.crmDrafts } : old)))
           .catch(() => {});
     }, tab === 0 && !data?.srr?.active ? 60000 : 20000);
     return () => clearInterval(timer);
@@ -213,7 +217,7 @@ export function Office() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
-        {sections.map((s, i) => (
+        {sections.map((s, i) => i===14 && !data?.upkeep ? null : (
           <Button
             key={s}
             variant={tab === i ? 'filled' : 'gray'}
@@ -282,6 +286,7 @@ export function Office() {
               ) : (
                 'Incarichi non disponibili su questo nodo.'
               ))}
+            {(tab === 0 || tab === 14) && data.upkeep && <CompanyCards stats={data.upkeep} open={tab===14} decide={()=>setTab(tab===0?14:3)}/>}
             {tab === 0 && data.briefing && <DailyBrief b={data.briefing} crm={data.crm} open={n=>{
                 setTab(n);
                 if(n===4){follow(undefined);void act({action:'followups'});}
@@ -642,8 +647,9 @@ export function Office() {
                   Solo approvazioni interne. Nessuna scrittura sul CRM e nessun invio esterno. Le bozze
                   approvate non vengono spedite automaticamente.
                 </p>
-                {!data.actions.length && <p>Nessuna proposta.</p>}
-                {data.actions.map((a) => (
+                {!data.actions.some(a=>a.status==='pending'&&a.eligible!==false) && <p>Nessuna decisione in attesa.</p>}
+                {(data.actions.length>5||data.actions.some(a=>a.status!=='pending'||a.eligible===false))&&<Button onClick={()=>expand(!allActions)}>{allActions?'Mostra le prime cinque':'Mostra anche le altre e lo storico'}</Button>}
+                {(allActions ? data.actions : data.actions.filter(a=>a.status==='pending'&&a.eligible!==false).slice(0,5)).map((a) => (
                   <div className={card} key={a.id}>
                     <strong>
                       {a.channel} · {a.recipient}

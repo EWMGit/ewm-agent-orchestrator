@@ -13,6 +13,7 @@ export async function briefing(db: Pool, at = new Date()) {
       FROM sales_notices WHERE deadline BETWEEN $1::date AND $1::date + 2
     )
     SELECT
+      (SELECT count(*)::int FROM sales_upkeep_changes WHERE recorded>now()-interval '24 hours' AND state='confirmed') AS changes,
       (SELECT json_agg(r) FROM (SELECT sample,count(*)::int AS total,
         count(*) FILTER (WHERE step=5)::int AS done,
         count(*) FILTER (WHERE attempts>=3)::int AS failed,
@@ -20,7 +21,7 @@ export async function briefing(db: Pool, at = new Date()) {
         FROM sales_replay GROUP BY sample ORDER BY sample DESC) r) AS replay,
       (SELECT count(*)::int FROM sales_actions a JOIN commercial_cases c ON c.id=a.case_id
         LEFT JOIN sales_notices n ON n.code=c.notice
-        WHERE a.status='pending' AND c.step=5 AND c.decision='review'
+        WHERE NOT a.internal AND a.status='pending' AND c.step=5 AND c.decision='review'
         AND (c.notice IS NULL OR n.deadline>$1::date)) AS pending,
       (SELECT count(*)::int FROM sales_crm_drafts WHERE archived IS NULL) AS drafts,
       (SELECT count(*)::int FROM deadlines) AS due,

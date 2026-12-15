@@ -165,7 +165,7 @@ export async function queueAward(db: PoolClient, code?: string, company?: string
       `SELECT a.*,w AS company FROM sales_awards a CROSS JOIN unnest(winners) w CROSS JOIN sales_office o
  WHERE a.published>=current_date-90 AND (checked>now()-interval '6 hours' OR anac_link IS NOT NULL)
  AND (($1::text IS NOT NULL AND code=$1 AND w=$2) OR ($1 IS NULL AND (territory='' OR strpos(lower(buyer||' '||title||' '||w),lower(territory))>0)))
- AND NOT EXISTS(SELECT 1 FROM commercial_cases c WHERE lower(c.company)=lower(w) AND ($1 IS NULL OR c.award=a.code OR c.weekly OR c.step<5))
+ AND NOT EXISTS(SELECT 1 FROM commercial_cases c WHERE lower(c.company)=lower(w) AND (c.award=a.code OR c.weekly OR c.step<5 OR ($1 IS NULL AND c.decision='archive')))
  ORDER BY published DESC,code,w LIMIT 1`,
       [code ?? null, company ?? null],
     )

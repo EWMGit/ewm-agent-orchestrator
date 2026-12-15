@@ -62,7 +62,7 @@ export async function results(db: PoolClient, days: number) {
   )[0];
   const queue = (
     await db.query(
-      `SELECT count(*) FILTER(WHERE step<5 AND attempts<3 AND due<=now())::int AS ready,count(*) FILTER(WHERE step<5 AND attempts>=3)::int AS stuck,(SELECT count(*)::int FROM sales_tasks WHERE state='queued') AS tasks,(SELECT count(*)::int FROM sales_tasks WHERE state='blocked') AS blocked,(SELECT count(*)::int FROM sales_actions WHERE status='pending') AS pending,(SELECT max(finished_at) FROM commercial_runs) AS last_run FROM commercial_cases`,
+      `SELECT count(*) FILTER(WHERE step<5 AND attempts<3 AND due<=now())::int AS ready,count(*) FILTER(WHERE step<5 AND attempts>=3)::int AS stuck,(SELECT count(*)::int FROM sales_tasks WHERE state='queued') AS tasks,(SELECT count(*)::int FROM sales_tasks WHERE state='blocked') AS blocked,(SELECT count(*)::int FROM sales_actions WHERE NOT internal AND status='pending') AS pending,(SELECT max(finished_at) FROM commercial_runs) AS last_run FROM commercial_cases`,
     )
   ).rows[0];
   const count = (stage: string) => outcomes.find((x) => x.stage === stage)?.n ?? 0;
