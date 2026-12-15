@@ -1,3 +1,4 @@
+import {Button} from '../ui';
 import {useEffect,useState} from 'react';
 import {api} from '../api/client';
 type Card = {
@@ -6,7 +7,7 @@ type Card = {
   timeline?:{kind:'event'|'activity';day:string;start_time:string|null;channel:string;title:string;status:string}[]|null;
   drafts:{kind:string;title:string;created:string}[];
 };
-export function ContactSummary({id,title}:{id:string;title:string}){
+export function ContactSummary({id,title,start}:{id:string;title:string;start:(event:string)=>void}){
   const [detail,set]=useState<Card|null>();
   useEffect(()=>{
     let active=true;
@@ -17,6 +18,7 @@ export function ContactSummary({id,title}:{id:string;title:string}){
   },[id,title]);
   if(!detail)return <p>{detail===null?'Riepilogo non disponibile. Ricontrolla la scheda prima di procedere.':'Lettura della relazione…'}</p>;
   const r=detail.relationship;
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Rome'}).format(new Date());
   return <section className="space-y-1">
     <strong>Eco CRM · {detail.status||'Stato non indicato'}</strong>
     {r?<p>Ultimo aggiornamento attività {r.last_activity||'non indicato'} · {r.pending} follow-up aperti
@@ -27,7 +29,10 @@ export function ContactSummary({id,title}:{id:string;title:string}){
         const entries=detail.timeline!.filter(t=>t.kind===kind);
         return entries.length>0&&<details key={kind} open>
           <summary>{kind==='activity'?'Ultime attività registrate':'Agenda · presenza da confermare'}</summary>
-          {entries.map((t,i)=><p key={i}>{t.day.split('-').reverse().join('/')} {t.start_time} · {t.channel} · {t.title} {t.status&&'· '+t.status}</p>)}
+          {entries.map((t,i)=><p key={i}>{t.day.split('-').reverse().join('/')} {t.start_time} · {t.channel} · {t.title} {t.status&&'· '+t.status}
+            {kind==='event'&&t.day<=today&&!/annull|cancell|rinviat|disdett/i.test(t.status)&&
+              <Button onClick={()=>start([t.day,t.start_time,t.title].filter(Boolean).join(' · '))}>Si è svolto · racconta l’incontro</Button>}
+          </p>)}
         </details>;
       })}
     {!!detail.drafts.length&&<details>

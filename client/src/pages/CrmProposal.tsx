@@ -1,3 +1,4 @@
+import type {MeetingContext} from './Debrief';
 import {ContactSummary} from './ContactSummary';
 import { useState } from 'react';
 import { api } from '../api/client';
@@ -37,7 +38,7 @@ const kinds = {
   email: 'Modifica email',
   phone: 'Modifica telefono',
 };
-export function CrmProposal({ seed }: { seed: Seed }) {
+export function CrmProposal({ seed,startMeeting }: { seed: Seed;startMeeting:(m:MeetingContext)=>void }) {
   const [id] = useState(() => seed.id || crypto.randomUUID());
   const [query, search] = useState(seed.name.slice(0, 160)),
     [results, list] = useState<Contact[]>(),
@@ -152,7 +153,10 @@ export function CrmProposal({ seed }: { seed: Seed }) {
           {[contact.kind, contact.company, contact.email].filter(Boolean).join(' · ')}
           <br />
           <small>{contact.id}</small>
-          <ContactSummary key={contact.id} id={contact.id} title={contact.title}/>
+          <ContactSummary key={contact.id} id={contact.id} title={contact.title} start={event=>{
+            if((body||title!==('Verifica commerciale · '+contact.title).slice(0,240))&&!window.confirm('Lasciare la proposta corrente e aprire il resoconto? Le modifiche non salvate andranno perse.'))return;
+            startMeeting({contact,event});
+          }}/>
         </div>
       )}
       {(contact || results || adding) && (

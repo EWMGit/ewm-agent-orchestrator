@@ -1,5 +1,5 @@
 import { CaseEvidence } from './CaseEvidence';
-import { Debrief } from './Debrief';
+import { Debrief, type MeetingContext } from './Debrief';
 import { VoiceDraft } from './VoiceDraft';
 import { Results } from './Results';
 import { CrmProposal, type Seed } from './CrmProposal';
@@ -154,7 +154,13 @@ const card = 'rounded-xl bg-[var(--fill)] p-4 space-y-2 break-words';
 const label = 'grid gap-1 text-[13px] text-label-2';
 export function Office() {
   const [seed, prepare] = useState<Seed>({ name: '' });
+  const [meeting,linkMeeting]=useState<MeetingContext>();
+  function startMeeting(context:MeetingContext){
+    linkMeeting(context);
+    setTab(13);
+  }
   function crmDraft(value: Seed) {
+    linkMeeting(undefined);
     prepare(value);
     setTab(11);
   }
@@ -211,6 +217,7 @@ export function Office() {
             key={s}
             variant={tab === i ? 'filled' : 'gray'}
             onClick={() => {
+              if(i!==13)linkMeeting(undefined);
               setTab(i);
               message('');
               error('');
@@ -229,7 +236,7 @@ export function Office() {
       {data && (
         <Section title={sections[tab]}>
           <div className="space-y-4 p-5 text-sm" key={tab}>
-            {tab === 13 && <Debrief voice={!!data.voice} prepare={crmDraft}/>}
+            {tab === 13 && <Debrief meeting={meeting} unlink={()=>linkMeeting(undefined)} voice={!!data.voice} prepare={crmDraft}/>}
             {tab === 12 && <Results act={act} busy={busy} />}
             {tab === 11 && (
               <>
@@ -257,7 +264,7 @@ export function Office() {
                   </div>
                 )}
                 {seed.id && <Button onClick={() => prepare({ name: '' })}>Nuova proposta</Button>}
-                <CrmProposal key={seed.id ?? 'new'} seed={seed} />
+                <CrmProposal key={seed.id ?? 'new'} seed={seed} startMeeting={startMeeting} />
               </>
             )}
             {tab === 10 &&
@@ -725,6 +732,7 @@ export function Office() {
                     <Button onClick={() => crmDraft({ name: r.title, contact: r, kind: 'manage' })}>
                       Gestisci follow-up
                     </Button>
+                    <Button onClick={()=>startMeeting({contact:r})}>Racconta l’incontro</Button>
                     <Button onClick={() => crmDraft({ name: r.title, contact: r })}>
                       Prepara proposta CRM
                     </Button>

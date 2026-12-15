@@ -6,7 +6,8 @@ import type {Seed} from './CrmProposal';
 
 const labels={esito:'Esito',richieste:'Richieste del cliente',impegni:'Impegni',daChiarire:'Da chiarire',daVerificare:'Da verificare'};
 type Group=keyof typeof labels;
-export function Debrief({voice,prepare}:{voice:boolean;prepare:(s:Seed)=>void}) {
+export type MeetingContext={contact:NonNullable<Seed['contact']>;event?:string};
+export function Debrief({voice,prepare,meeting,unlink}:{meeting?:MeetingContext;unlink:()=>void;voice:boolean;prepare:(s:Seed)=>void}) {
   const [text,setText]=useState('');
   const [note,setNote]=useState('');
   const [error,setError]=useState('');
@@ -23,6 +24,11 @@ export function Debrief({voice,prepare}:{voice:boolean;prepare:(s:Seed)=>void}) 
   }
   return <section className="space-y-3 rounded-xl bg-[var(--fill)] p-4">
     <strong>Roberto · Come è andato l’incontro?</strong>
+    {meeting&&<div className="space-y-2">
+      <p>Nota per <strong>{meeting.contact.title}</strong> · {meeting.contact.company} · {meeting.contact.id}</p>
+      {meeting.event&&<p>Voce in agenda · {meeting.event}</p>}
+      <Button disabled={busy} onClick={unlink}>Scollega e scegli un altro contatto</Button>
+    </div>}
     <p>Scrivi il resoconto. Rimane in questa schermata fino a quando prepari la nota o cambi sezione.</p>
     {voice && <VoiceDraft disabled={busy||!!text} insert={setText} limit={4000}/>}
     <textarea className="field w-full" aria-label="Resoconto originale" rows={5} maxLength={4000}
@@ -35,11 +41,11 @@ export function Debrief({voice,prepare}:{voice:boolean;prepare:(s:Seed)=>void}) 
     {!!note&&<>
       <p>Verifica gli estratti con il testo originale, soprattutto negazioni, cifre e date. Correggi la bozza prima di scegliere il contatto.</p>
       <textarea className="field w-full" aria-label="Bozza della nota" rows={8} value={note} onChange={e=>setNote(e.target.value)}/>
-      <input className="field w-full" aria-label="Cerca contatto" placeholder="Nome o azienda da cercare nel CRM" maxLength={160} value={query} onChange={e=>setQuery(e.target.value)}/>
+      {!meeting&&<input className="field w-full" aria-label="Cerca contatto" placeholder="Nome o azienda da cercare nel CRM" maxLength={160} value={query} onChange={e=>setQuery(e.target.value)}/>}
       {note.length>3000&&<p>Riduci la nota a 3.000 caratteri.</p>}
-      <Button disabled={query.trim().length<2||!note.trim()||note.length>3000}
-        onClick={()=>prepare({kind:'note',title:'Resoconto incontro',body:note,name:query.trim()})}>
-        Prepara nota e scegli il contatto
+      <Button disabled={(!meeting&&query.trim().length<2)||!note.trim()||note.length>3000}
+        onClick={()=>prepare({kind:'note',title:meeting?.event?('Resoconto · '+meeting.event).slice(0,240):'Resoconto incontro',body:note,name:meeting?.contact.title??query.trim(),contact:meeting?.contact})}>
+        {meeting?'Controlla la nota per '+meeting.contact.title:'Prepara nota e scegli il contatto'}
       </Button>
     </>}
   </section>;
