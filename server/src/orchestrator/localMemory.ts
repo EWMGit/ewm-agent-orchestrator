@@ -1,3 +1,4 @@
+import {modelBlocked} from '../llm/power.js';
 import type { Pool, PoolClient } from 'pg';
 import { getConfig } from '../config.js';
 
@@ -14,6 +15,7 @@ export function cosine(a: number[], b: number[]) {
 }
 function localEmbed(model: string): Embed {
   return async input => {
+    if(modelBlocked())throw Error('Memoria sospesa');
     if (!/^[a-z0-9._:/-]+$/i.test(model) || /cloud/i.test(model)) throw Error('Modello non locale');
     const endpoint = model==='ewm-e5-local' ? 'http://semantics:8080/api/embed' : 'http://ollama:11434/api/embed';
     const response = await fetch(endpoint, {
@@ -69,6 +71,7 @@ export function checkSemanticMemory(){
   if(getConfig().COMMERCIAL_EMBED_MODEL!=='ewm-e5-local')return;
   memoryStatus='waiting';
   const inspect=async()=>{
+    if(modelBlocked())return;
     try {
       const [query,other,match]=await localEmbed('ewm-e5-local')([
         'Quando richiamare il cliente per l’offerta?',

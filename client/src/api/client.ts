@@ -61,7 +61,7 @@ export const api = {
   office: <T>(payload?:Record<string,unknown>)=>request<T>('/api/commercial/office',payload?{method:'POST',body:JSON.stringify(payload)}:{}),
   discovery: (enabled:boolean) => request('/api/commercial/cases/discovery',{method:'POST',body:JSON.stringify({enabled})}),
   searchNow: () => request('/api/commercial/cases/now',{method:'POST'}),
-  cases: () => request<{stats?:{done:number;automatic:number;pending:number;blocked:number};discovery?:{ enabled:boolean; next_run:string; outcome:string|null };paused:boolean; cases:CommercialCase[]}>('/api/commercial/cases'),
+  cases: () => request<{power?:string;lm?:string;held?:boolean;lm_priority?:boolean;resume_at?:string|null;stats?:{done:number;automatic:number;pending:number;blocked:number};discovery?:{ enabled:boolean; next_run:string; outcome:string|null };paused:boolean; cases:CommercialCase[]}>('/api/commercial/cases'),
   addCase: (company:string,evidence:string,weekly:boolean) => request('/api/commercial/cases',{
     method:'POST', body:JSON.stringify({company,evidence,weekly})
   }),
@@ -129,6 +129,8 @@ export const api = {
     request<{ status: OrchestratorStatus; ollama: OllamaHealth; recentLogs: LogEntry[] }>(
       '/api/control/status'
     ),
+  lmPriority:(enabled:boolean)=>request('/api/commercial/cases/priority',{method:'POST',body:JSON.stringify({enabled})}),
+  timedPause:(minutes:number)=>request('/api/control/timed-pause',{method:'POST',body:JSON.stringify({minutes})}),
   pause: () => request<{ status: OrchestratorStatus }>('/api/control/pause', { method: 'POST' }),
   resume: () => request<{ status: OrchestratorStatus }>('/api/control/resume', { method: 'POST' }),
   trigger: (mission_id: string, agent_id?: string, work_unit_id?: string) =>

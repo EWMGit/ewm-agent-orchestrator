@@ -1,3 +1,4 @@
+import {modelBlocked} from '../llm/power.js';
 import http from 'node:http';
 import https from 'node:https';
 import { getConfig } from '../config.js';
@@ -173,6 +174,8 @@ export class OllamaClient {
   }
 
   public async chat(req: OllamaChatRequest): Promise<OllamaChatResult> {
+    if(modelBlocked())throw Error('Modelli sospesi o in caricamento');
+    const generation = this.abortGeneration;
     let release!: () => void;
     const prev = this.queueTail;
     this.queueTail = new Promise<void>((resolve) => {
@@ -180,10 +183,10 @@ export class OllamaClient {
     });
 
     await prev;
-    const generation = this.abortGeneration;
     const maxRetries = Math.max(0, req.transientRetries ?? 1);
     try {
       for (let attempt = 0; ; attempt++) {
+        if(modelBlocked()||generation!==this.abortGeneration)throw Error('Aborted by operator pause');
         try {
           return await this.executeStreamingChat(req);
         } catch (err) {

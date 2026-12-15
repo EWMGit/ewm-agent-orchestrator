@@ -17,13 +17,7 @@ import {
 import { api, type CommercialCase } from '../api/client';
 import { Banner, Button, Capsule, EmptyState, Section } from '../ui';
 
-const ROLES = [
-  'Coordinamento',
-  'Ricerca aziende',
-  'Gare e capitolati',
-  'CRM e follow-up',
-  'Verifica finale',
-];
+const ROLES = ['Coordinamento', 'Ricerca aziende', 'Gare e capitolati', 'CRM e follow-up', 'Verifica finale'];
 
 const ROLES_FULL = [
   'Coordinamento commerciale',
@@ -111,14 +105,35 @@ export function CommercialQueue() {
       )}
       {error && <Banner kind="error">{error}</Banner>}
 
-      {/* Panoramica stato + KPI */}
+      <p className="text-sm text-label-2">
+        La pausa libera la memoria dei modelli fino a quando premi Riprendi. I risultati salvati restano
+        disponibili. Il passaggio interrotto può essere ripetuto.
+      </p>
       <Section
         title="Pipeline commerciale"
         accessory={
           <div className="flex flex-wrap items-center gap-2">
             {data && (
-              <Capsule tint={offline ? 'red' : data.paused ? 'orange' : 'green'} dot live={!offline && !data.paused}>
-                {offline ? 'Offline' : data.paused ? 'In pausa' : 'Attivo'}
+              <Capsule
+                tint={
+                  offline ? 'red' : data.paused || data.held || data.power !== 'active' ? 'orange' : 'green'
+                }
+                dot
+                live={!offline && !data.paused && !data.held && data.power === 'active'}
+              >
+                {offline
+                  ? 'Offline'
+                  : data.power === 'idle'
+                    ? 'Modelli scaricati dalla RAM'
+                    : data.power === 'retry'
+                      ? 'Verifica modelli in corso · nuovo tentativo'
+                      : data.power === 'loading'
+                        ? 'Caricamento modelli'
+                        : data.power === 'unloading'
+                          ? 'Rilascio memoria'
+                          : data.paused
+                            ? 'In pausa'
+                            : 'Attivo'}
               </Capsule>
             )}
             {data && (
@@ -129,7 +144,7 @@ export function CommercialQueue() {
                 onClick={() => act(data.paused ? api.resume : api.pause)}
                 icon={data.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
               >
-                {data.paused ? 'Avvia' : 'Pausa'}
+                {data.paused ? (data.held ? 'Togli pausa manuale' : 'Riprendi e ricarica') : 'Pausa manuale'}
               </Button>
             )}
             <Button
@@ -146,6 +161,66 @@ export function CommercialQueue() {
         footer="Solo proposte interne: gli agenti non inviano email e non modificano il CRM."
       >
         <div className="space-y-5 p-5">
+          {data && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[var(--fill)] p-3">
+              <label className="flex items-center gap-2 w-full font-semibold">
+                <input
+                  type="checkbox"
+                  className="h-6 w-11 cursor-pointer appearance-none rounded-full bg-gray-400 p-0.5 transition-colors checked:bg-emerald-600 before:block before:size-5 before:rounded-full before:bg-white before:shadow before:transition-transform checked:before:translate-x-5 disabled:opacity-50"
+                  role="switch"
+                  checked={!!data.lm_priority}
+                  disabled={busy || offline}
+                  onChange={(e) => {
+                    const enabled = e.target.checked;
+                    void act(() => api.lmPriority(enabled));
+                  }}
+                />
+                Priorità a LM Studio
+              </label>
+              <p className="w-full">
+                {data.lm === 'unknown'
+                  ? 'Segnale LM Studio assente'
+                  : data.lm === 'loaded'
+                    ? 'LM Studio ha un modello in memoria'
+                    : 'LM Studio senza modello attivo'}
+                {data.held
+                  ? ' · Agents attende il via libera.'
+                  : !data.lm_priority
+                    ? ' · Entrambe le IA possono lavorare insieme.'
+                    : ''}
+              </p>
+              <strong>
+                {data.resume_at
+                  ? 'Ripresa programmata · ' +
+                    new Date(data.resume_at).toLocaleString('it-IT', {
+                      timeZone: 'Europe/Rome',
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }) +
+                    ' (Roma)'
+                  : data.paused
+                    ? 'In pausa fino alla ripresa manuale'
+                    : 'Pausa temporanea'}
+              </strong>
+              {([15, 30, 60, 120, 240] as const).map((m) => (
+                <Button key={m} disabled={busy || offline} onClick={() => act(() => api.timedPause(m))}>
+                  {m < 60 ? m + ' min' : m === 60 ? '1 ora' : m / 60 + ' ore'}
+                </Button>
+              ))}
+              {data.resume_at && (
+                <Button disabled={busy || offline} onClick={() => act(api.pause)}>
+                  Resta in pausa senza timer
+                </Button>
+              )}
+              <small className="w-full text-label-2">
+                La durata parte dal clic. Il timer funziona anche a browser chiuso. Con la priorità attiva,
+                Agents riparte solo quando LM Studio ha liberato il modello. La pausa manuale prevale sullo
+                switch.
+              </small>
+            </div>
+          )}
           {/* 4 KPI principali */}
           {data?.stats ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -209,13 +284,16 @@ export function CommercialQueue() {
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <Sparkles className="size-4 shrink-0 text-brand" aria-hidden />
-                  <span className="text-[14px] font-semibold text-label">Ricerca autonoma aziende (GLEIF)</span>
+                  <span className="text-[14px] font-semibold text-label">
+                    Ricerca autonoma aziende (GLEIF)
+                  </span>
                   <Capsule tint={data.discovery.enabled ? 'green' : 'gray'}>
                     {data.discovery.enabled ? 'Attiva' : 'Disattivata'}
                   </Capsule>
                 </div>
                 <p className="text-[12px] text-label-2">
-                  A coda libera analizza altre gare e aziende. Se mancano novità, approfondisce le pratiche concluse.
+                  A coda libera analizza altre gare e aziende. Se mancano novità, approfondisce le pratiche
+                  concluse.
                 </p>
                 {data.discovery.outcome && (
                   <p className="text-[12px] font-medium text-label">Ultimo esito: {data.discovery.outcome}</p>
@@ -235,7 +313,9 @@ export function CommercialQueue() {
                 {data.discovery.enabled && (
                   <Button
                     variant="gray"
-                    disabled={busy || offline || data.paused || Date.parse(data.discovery.next_run) <= Date.now()}
+                    disabled={
+                      busy || offline || data.paused || Date.parse(data.discovery.next_run) <= Date.now()
+                    }
                     onClick={() => act(api.searchNow)}
                     icon={<Search className="size-3.5" />}
                   >
@@ -275,7 +355,9 @@ export function CommercialQueue() {
                   type="button"
                   onClick={() => setFilter(id)}
                   className={`cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors ${
-                    filter === id ? 'bg-[var(--surface)] text-label shadow-xs' : 'text-label-2 hover:text-label'
+                    filter === id
+                      ? 'bg-[var(--surface)] text-label shadow-xs'
+                      : 'text-label-2 hover:text-label'
                   }`}
                 >
                   {label}
@@ -437,7 +519,9 @@ export function CommercialQueue() {
                             <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-label-2">
                               Contesto / Estratto inserito
                             </p>
-                            <p className="whitespace-pre-wrap break-words text-[13px] text-label">{item.evidence}</p>
+                            <p className="whitespace-pre-wrap break-words text-[13px] text-label">
+                              {item.evidence}
+                            </p>
                           </div>
                         )}
 
@@ -450,7 +534,10 @@ export function CommercialQueue() {
                             {item.notes.map((note, i) => (
                               <div key={i} className="rounded-lg bg-[var(--surface)] p-3.5">
                                 <div className="mb-1.5 flex items-center gap-2">
-                                  <CheckCircle2 className="size-4 shrink-0" style={{ color: 'var(--green)' }} />
+                                  <CheckCircle2
+                                    className="size-4 shrink-0"
+                                    style={{ color: 'var(--green)' }}
+                                  />
                                   <strong className="text-[13px] text-label">
                                     {i + 1}. {ROLES_FULL[i] ?? `Fase ${i + 1}`}
                                   </strong>
@@ -480,7 +567,8 @@ export function CommercialQueue() {
                                       </div>
                                     ) : (
                                       <p className="text-[12px] text-label-2">
-                                        Nessun risultato GLEIF (il registro include solo aziende con codice LEI).
+                                        Nessun risultato GLEIF (il registro include solo aziende con codice
+                                        LEI).
                                       </p>
                                     )}
                                   </div>

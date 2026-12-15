@@ -1,3 +1,5 @@
+import {configurePriority,lmStatus} from '../llm/priority.js';
+import {modelBlocked} from '../llm/power.js';
 import { commercialStep } from './commercialCycle.js';
 import { getConfig } from '../config.js';
 import { getPool } from '../db/pool.js';
@@ -89,8 +91,8 @@ export class OrchestratorEngine {
     const settings = await this.getSettings();
     const resources = evaluateResources(settings);
     return {
-      state: settings.paused && !this.currentRunId ? 'paused' : this.state,
-      paused: settings.paused,
+      state: (settings.paused||lmStatus().held) && !this.currentRunId ? 'paused' : this.state,
+      paused: settings.paused||lmStatus().held,
       currentRunId: this.currentRunId,
       currentMissionName: this.currentMissionName,
       currentAgentName: this.currentAgentName,
@@ -130,6 +132,11 @@ export class OrchestratorEngine {
     }
 
     eventBus.log('info', 'AI Orchestrator avviato. Loop H24 pronto.');
+    if(!getConfig().SEED_DEFAULT_MISSION){
+      const expire=()=>this.resume(true).catch(()=>eventBus.log('warn','Nuovo tentativo di ripresa programmata tra 5 secondi'));
+      void expire();
+      setInterval(expire,5000).unref();
+    }
     void this.loop();
   }
 
@@ -139,9 +146,10 @@ export class OrchestratorEngine {
     ollamaClient.abortActive();
   }
 
-  public async pause(): Promise<void> {
+  public async pause(minutes:number|null=null): Promise<void> {
     const db = getPool();
-    await db.query('UPDATE system_settings SET paused = TRUE, updated_at = NOW() WHERE id = 1');
+    const change=await db.query(`UPDATE system_settings SET paused = TRUE, resume_at=now()+$1::int*interval '1 minute', updated_at = NOW() WHERE id = 1 RETURNING paused,lm_priority`,[minutes]);
+    configurePriority(change.rows[0]);
     const aborted = ollamaClient.abortActive();
     this.state = 'paused';
     this.lastActivity = aborted
@@ -151,11 +159,14 @@ export class OrchestratorEngine {
     await this.broadcastStatus();
   }
 
-  public async resume(): Promise<void> {
+  public async resume(expiredOnly=false): Promise<void> {
     const db = getPool();
-    await db.query('UPDATE system_settings SET paused = FALSE, updated_at = NOW() WHERE id = 1');
+    const change=await db.query(`UPDATE system_settings SET paused = FALSE, resume_at=NULL, updated_at = NOW()
+      WHERE id = 1 AND (NOT $1::boolean OR (paused AND resume_at<=now())) RETURNING paused,lm_priority`,[expiredOnly]);
+    if(!change.rowCount)return;
     this.state = 'idle';
-    this.lastActivity = 'Ripreso dall\'operatore';
+    configurePriority(change.rows[0]);
+    this.lastActivity = lmStatus().held?'In attesa di LM Studio':expiredOnly?'Pausa temporanea terminata':"Ripreso dall’operatore";
     eventBus.log('info', this.lastActivity);
     await this.broadcastStatus();
   }
@@ -286,6 +297,12 @@ export class OrchestratorEngine {
     while (this.running) {
       try {
         const settings = await this.getSettings();
+        if(modelBlocked() || (settings.paused && !getConfig().SEED_DEFAULT_MISSION)){
+          this.state=settings.paused?'paused':'idle';
+          await this.broadcastStatus();
+          await sleep(2000);
+          continue;
+        }
         const manualJob = this.manualQueue.shift();
 
         if (settings.paused && !manualJob) {

@@ -1,3 +1,4 @@
+import {modelBlocked} from '../llm/power.js';
 import { z } from 'zod';
 export const voiceInput = z.object({
   action: z.literal('transcribe'),
@@ -5,6 +6,7 @@ export const voiceInput = z.object({
 }).strict();
 let busy = false;
 export async function transcript(data: string, send = fetch) {
+  if(modelBlocked())throw Error('Voce sospesa');
   const audio = Buffer.from(data, 'base64');
   if (audio.toString('base64') !== data || audio.length > 1350000)
     throw Error('Audio non valido');
@@ -27,6 +29,7 @@ export function voiceCheck(){return ready;}
 export function monitorVoice() {
   let failures = 0;
   async function check() {
+    if(modelBlocked())return;
     try {
       const response = await fetch('http://voice:8080/ready',{
         redirect:'error', signal:AbortSignal.timeout(3000)

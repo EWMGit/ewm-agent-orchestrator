@@ -1,3 +1,4 @@
+import {powerRevision,modelBlocked} from '../llm/power.js';
 import {attachExcerpt,promptEvidence} from './excerpts.js';
 import {modelStep} from './modelTest.js';
 import { testDebriefOnce } from './debrief.js';
@@ -226,7 +227,8 @@ export async function commercialStep(report: (role: string) => void, tools = ser
     let committed = false;
     try {
       await client.query('BEGIN');
-      const paused = async () =>
+      const version=powerRevision();
+      const paused = async () => modelBlocked() || version!==powerRevision() ||
         (await client.query('SELECT paused FROM system_settings WHERE id=1')).rows[0].paused;
       if (
         (await paused()) ||
@@ -234,6 +236,7 @@ export async function commercialStep(report: (role: string) => void, tools = ser
       )
         return false;
       if (await srrStep(client, report, tools.infer)) {
+        if (await paused()) return false;
         await client.query('COMMIT');
         committed = true;
         return true;
@@ -251,17 +254,20 @@ export async function commercialStep(report: (role: string) => void, tools = ser
           (await officeCheck(client, report)) ||
           (await scanAwards(client, report)))
       ) {
+        if (await paused()) return false;
         await client.query('COMMIT');
         committed = true;
         return true;
       }
       if (tools === services && await testDebriefOnce()) {
         report('Prova locale del resoconto su incontro simulato');
+        if (await paused()) return false;
         await client.query('COMMIT');
         committed = true;
         return true;
       }
       if (tools===services && await modelStep(client,report)) {
+        if (await paused()) return false;
         await client.query('COMMIT');
         committed=true;
         return true;
@@ -291,6 +297,7 @@ export async function commercialStep(report: (role: string) => void, tools = ser
           !(await client.query('SELECT enabled FROM commercial_discovery WHERE id=1')).rows[0].enabled
         )
           return false;
+        if (await paused()) return false;
         await client.query('COMMIT');
         committed = true;
         return true;
@@ -562,6 +569,7 @@ export async function commercialStep(report: (role: string) => void, tools = ser
           );
         }
       }
+      if(await paused()) return false;
       await client.query('COMMIT');
       committed = true;
       return true;

@@ -1,3 +1,5 @@
+import {configurePriority,lmStatus} from './llm/priority.js';
+import {modelPower} from './llm/power.js';
 import {modelTestStatus} from './orchestrator/modelTest.js';
 import {memoryCheck,checkSemanticMemory} from './orchestrator/localMemory.js';
 import {voiceCheck,monitorVoice} from './orchestrator/voice.js';
@@ -33,6 +35,7 @@ async function bootstrap(): Promise<void> {
 
   // 1. Database migrations & default seed
   await runMigrationsAndSeed();
+  if(!cfg.SEED_DEFAULT_MISSION)configurePriority((await getPool().query('SELECT paused,lm_priority FROM system_settings WHERE id=1')).rows[0],true);
 
   // 2. Registra i plugin tool read-only
   registerCodebaseTools();
@@ -59,6 +62,7 @@ async function bootstrap(): Promise<void> {
     try {
       const status = await getPool().query(cfg.SEED_DEFAULT_MISSION ? 'SELECT 1' :
         `SELECT CASE WHEN count(*)=0 THEN 'idle'
+            WHEN NOT bool_and(step=5) AND (SELECT paused FROM system_settings WHERE id=1) THEN 'paused'
             WHEN bool_or(attempts>=3) THEN 'degraded'
             WHEN bool_and(step=5) THEN 'done'
             WHEN NOT EXISTS (SELECT 1 FROM commercial_discovery WHERE id=1 AND enabled) THEN 'paused'
@@ -66,8 +70,8 @@ async function bootstrap(): Promise<void> {
             WHEN bool_or(step>0) THEN 'running'
             ELSE 'queued' END AS comparison FROM sales_replay`);
       res.json({ ok: true, ts: new Date().toISOString(), mcpVersion,
-        release:'commercial-20261215.10',
-        synthetic:cfg.SEED_DEFAULT_MISSION ? undefined : {stage:modelTestStatus()}, memoryCheck:memoryCheck(), audioCheck:cfg.COMMERCIAL_VOICE ? voiceCheck() : 'disabled', meetingCheck:cfg.SEED_DEFAULT_MISSION ? undefined : debriefStatus(), comparison:status.rows[0].comparison });
+        release:'commercial-20261215.11', modelPower:cfg.SEED_DEFAULT_MISSION?undefined:modelPower(),
+        synthetic:cfg.SEED_DEFAULT_MISSION ? undefined : {stage:modelTestStatus()}, memoryCheck:modelPower()==='idle'?'idle':memoryCheck(), audioCheck:modelPower()==='idle'?'idle':cfg.COMMERCIAL_VOICE ? voiceCheck() : 'disabled', meetingCheck:cfg.SEED_DEFAULT_MISSION ? undefined : debriefStatus(), comparison:lmStatus().held&&status.rows[0].comparison==='running'?'paused':status.rows[0].comparison });
     } catch {
       res.status(503).json({ ok: false });
     }

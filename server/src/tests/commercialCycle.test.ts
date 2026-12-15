@@ -427,6 +427,22 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
     } finally {
       server.close();
     }
+    const {orchestratorEngine:engine}=await import('../orchestrator/engine.js');
+    const saved=await db.query('SELECT id,notes,step FROM commercial_cases ORDER BY id');
+    const previous=globalThis.fetch;
+    try{
+      globalThis.fetch=async()=>Response.json({models:[]});
+      await engine.pause(60);
+      await engine.resume(true);
+      assert.equal((await db.query("SELECT paused AND resume_at>now()+interval '59 minutes' AS waiting FROM system_settings")).rows[0].waiting,true);
+      await engine.pause();
+      assert.equal((await db.query("SELECT paused AND resume_at IS NULL AS manual FROM system_settings")).rows[0].manual,true);
+      await engine.pause(15);
+      await db.query("UPDATE system_settings SET resume_at=now()-interval '1 second'");
+      await engine.resume(true);
+      assert.equal((await engine.getSettings()).paused,false);
+      assert.deepEqual((await db.query('SELECT id,notes,step FROM commercial_cases ORDER BY id')).rows,saved.rows);
+    }finally{globalThis.fetch=previous;}
   } finally {
     await closePool();
   }

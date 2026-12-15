@@ -9,5 +9,6 @@ RUN python -c "from huggingface_hub import snapshot_download; snapshot_download(
 ENV HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
 COPY --from=fixture /prova.wav /prova.wav
 COPY service.py /service.py
+COPY power.py /power.py
 USER 65534:65534
-CMD ["python","/service.py"]
+CMD ["python","/power.py"]

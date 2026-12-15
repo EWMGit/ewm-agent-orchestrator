@@ -1,3 +1,5 @@
+import {lmStatus,configurePriority} from '../llm/priority.js';
+import {modelPower} from '../llm/power.js';
 import {lesson,cautious,catalogueNote} from '../orchestrator/products.js';
 import { office } from './office.js';
 import { Router } from 'express';
@@ -106,7 +108,15 @@ commercialRouter.get('/cases', async (_req, res) => {
     (count(*) FILTER(WHERE step<5 AND attempts<3))::int AS pending,
     (count(*) FILTER(WHERE step<5 AND attempts>=3))::int AS blocked
     FROM commercial_cases`)).rows[0];
-  res.json({ stats, discovery, cases: rows.map(row => ({ ...row, notes: row.notes.map(visibleNote) })), paused: (await db.query('SELECT paused FROM system_settings WHERE id=1')).rows[0].paused });
+  res.json({ power:modelPower(), ...lmStatus(), stats, discovery, cases: rows.map(row => ({ ...row, notes: row.notes.map(visibleNote) })), ...(await db.query('SELECT paused,resume_at,lm_priority FROM system_settings WHERE id=1')).rows[0] });
+});
+
+commercialRouter.post('/cases/priority',async(req,res)=>{
+  if(req.user?.role!=='admin')return res.sendStatus(403);
+  if(typeof req.body?.enabled!=='boolean')return res.sendStatus(400);
+  const updated=await getPool().query('UPDATE system_settings SET lm_priority=$1 WHERE id=1 RETURNING paused,lm_priority',[req.body.enabled]);
+  configurePriority(updated.rows[0]);
+  return res.json({ok:true});
 });
 
 commercialRouter.post('/cases/now', async (_req,res) => {

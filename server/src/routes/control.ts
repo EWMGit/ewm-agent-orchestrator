@@ -1,3 +1,4 @@
+import {getConfig} from '../config.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
@@ -18,6 +19,14 @@ controlRouter.get('/status', async (_req, res) => {
     ollama,
     recentLogs: eventBus.getRecentLogs().slice(-60),
   });
+});
+
+controlRouter.post('/timed-pause', async (req,res)=>{
+  if(getConfig().SEED_DEFAULT_MISSION || req.user?.role!=='admin')return res.sendStatus(403);
+  const input=z.object({minutes:z.number().int().min(1).max(1440)}).strict().safeParse(req.body);
+  if(!input.success)return res.status(400).json({error:'Scegli una durata fra 1 minuto e 24 ore.'});
+  await orchestratorEngine.pause(input.data.minutes);
+  return res.json({paused:true});
 });
 
 controlRouter.post('/pause', async (_req, res) => {
