@@ -135,6 +135,8 @@ export async function results(db: PoolClient, days: number) {
   if (!suggestions.length)
     suggestions.push('Confrontare le trattative vinte e perse prima di proporre un nuovo criterio.');
   const comparison = (await db.query(`SELECT sample, count(*)::int AS total,
+    sum(step)::int AS passes, max(updated) AS last_attempt,
+    count(*) FILTER(WHERE attempts BETWEEN 1 AND 2)::int AS retrying,
     count(*) FILTER(WHERE step=5)::int AS completed,
     count(*) FILTER(WHERE attempts>=3)::int AS failed,
     count(*) FILTER(WHERE step=5 AND assessment->'issues'='[]'::jsonb)::int AS clean,
@@ -149,6 +151,14 @@ export async function results(db: PoolClient, days: number) {
       round((percentile_cont(0.5) WITHIN GROUP (ORDER BY elapsed_ms) FILTER(WHERE NOT failed))::numeric/1000,1)::float AS median
       FROM sales_model_tests GROUP BY model,suite ORDER BY suite,model`)).rows,
     historicalReplay: comparison,
+    replayReasons:(await db.query(`WITH paired AS (
+      SELECT sample,case_id,original->'assessment'->'issues' AS previous,assessment->'issues' AS current_issues
+      FROM sales_replay WHERE step=5
+    ) SELECT sample,reason,count(*) FILTER(WHERE previous ? reason)::int AS before,
+      count(*) FILTER(WHERE current_issues ? reason)::int AS after
+      FROM paired CROSS JOIN LATERAL (
+        SELECT jsonb_array_elements_text(previous) AS reason UNION SELECT jsonb_array_elements_text(current_issues)
+      ) reasons GROUP BY sample,reason ORDER BY sample DESC,4 DESC,reason`)).rows,
     localModels: (await db.query(`SELECT model_used AS model, count(*)::int AS runs,
       round(avg(tokens_per_sec)::numeric,2)::float AS tokens_per_second,
       max(finished_at) AS last_seen FROM commercial_runs WHERE finished_at>now()-interval '7 days'

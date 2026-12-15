@@ -53,6 +53,10 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
       const replay=(await sandbox.query('SELECT * FROM sales_replay')).rows[0];
       assert.deepEqual(replay.assessment.issues,[]);
       assert.equal(replay.notes.length,5);
+      await sandbox.query(`UPDATE sales_replay SET original='{"assessment":{"issues":["Verifica"]}}'::jsonb`);
+      const report=await (await import('../orchestrator/results.js')).results(sandbox,30);
+      assert.equal(report.historicalReplay[0].passes,5);
+      assert.deepEqual(report.replayReasons,[{sample:'review',reason:'Verifica',before:1,after:0}]);
       assert.equal((await sandbox.query('SELECT * FROM sales_actions')).rowCount,0);
       assert.equal((await sandbox.query('SELECT * FROM commercial_cases')).rowCount,0);
     } finally {await sandbox.query('ROLLBACK');sandbox.release();}

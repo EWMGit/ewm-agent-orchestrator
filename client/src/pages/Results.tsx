@@ -37,7 +37,8 @@ type Report = {
     installed:{name:string;mib:number;quantization:string}[]; running:{name:string;mib:number;vramMiB:number}[]};
   modelTests?:{model:string;suite:string;runs:number;points:number;total:number;misplaced:number;failed:number;median:number|null}[];
   localModels?:{model:string;runs:number;tokens_per_second:number|null}[];
-  historicalReplay?:{sample:string;total:number;completed:number;failed:number;clean:number;flagged:number}[];
+  replayReasons?:{sample:string;reason:string;before:number;after:number}[];
+  historicalReplay?:{sample:string;passes:number;last_attempt:string|null;retrying:number;total:number;completed:number;failed:number;clean:number;flagged:number}[];
   at: string;
   days: number;
   current: Period | null;
@@ -370,8 +371,14 @@ export function Results({ act, busy }: { act: Act; busy: boolean }) {
               <strong>Riesame del 14 dicembre · confronto sulle stesse fonti</strong>
               {r.historicalReplay.map(x=><p key={x.sample}>
                 {x.sample==='review'?'Pratiche inizialmente bloccate':'Controlli inizialmente senza rilievi'} ·
-                {' '}{x.completed}/{x.total} concluse · {x.clean} senza rilievi · {x.flagged} con rilievi · {x.failed} errori
+                {' '}{x.completed}/{x.total} concluse · {x.clean} senza rilievi · {x.flagged} con rilievi · {x.failed} bloccate dopo tre errori
+                <br/>{x.passes}/{5*x.total} passaggi · {x.retrying} in attesa di riprova
+                {x.last_attempt && ' · Ultimo tentativo '+new Date(x.last_attempt).toLocaleString('it-IT',{timeZone:'Europe/Rome'})+' (Roma)'}
               </p>)}
+              {!!r.replayReasons?.length && <details><summary>Motivi prima e dopo sulle sole pratiche concluse</summary>
+                {r.replayReasons.map(v=><p key={v.sample+v.reason}>{v.sample==='review'?'Pratiche':'Controlli'} · {v.reason} · {v.before} → {v.after}</p>)}
+                <small>Una pratica può avere più motivi.</small>
+              </details>}
               <small>Il riesame storico non autorizza contatti e non aggiorna le schede originali.</small>
             </div>}
             {!!r.modelTests?.length && <div>
