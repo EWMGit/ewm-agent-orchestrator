@@ -31,6 +31,29 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
     await runMigrationsAndSeed();
     const { briefing } = await import('../orchestrator/briefing.js');
     assert.equal((await briefing(db)).pending, 0);
+    {
+      const {incoming,scheduled}=await import('../orchestrator/roberto.js');
+      const from='15550109998',at=new Date('2026-12-15T07:30:00Z');
+      const cfg={appSecret:'only-test',verifyToken:'test',senderId:'123456789',accessToken:'test',
+        enableFreeOnly:true,dedicatedUnbilledSender:true,accountZone:'Europe/Rome',recipients:[from]} as const;
+      const wa={...cfg,recipients:[from]};
+      const texts:string[]=[];
+      const send:typeof fetch=async(_url,init)=>{
+        texts.push(JSON.parse(String(init?.body)).text.body);
+        return Response.json({messages:[{id:'sample-'+texts.length}]});
+      };
+      await incoming(db,wa,{from,id:'initial',type:'text',text:{body:'ATTIVA'},timestamp:String(+at/1000)},at,send);
+      await Promise.all([scheduled(db,wa,at,send),scheduled(db,wa,at,send)]);
+      await scheduled(db,wa,new Date('2026-12-15T12:00:00Z'),send);
+      await scheduled(db,wa,new Date('2026-12-15T17:00:00Z'),send);
+      assert.equal(texts.length,2);
+      assert.match(texts[1],/Buongiorno/);
+      await db.query("INSERT INTO sales_notices(code,buyer,title,description,published,deadline,link) VALUES ('test-wa','Test','Test','Test','2026-12-01','2026-12-15','test')");
+      await scheduled(db,wa,new Date('2026-12-15T12:00:15Z'),send);
+      assert.equal(texts.length,3);
+      assert.match(texts[2],/oggi 1/);
+      await db.query("DELETE FROM sales_notices WHERE code='test-wa'");
+    }
     const {syntheticResults} = await import('../orchestrator/modelTest.js');
     assert.deepEqual(await syntheticResults(db),[]);
     const {replayStep} = await import('../orchestrator/replay.js');

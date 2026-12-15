@@ -1,3 +1,4 @@
+import {whatsappStatus,readWhatsApp} from '../orchestrator/roberto.js';
 import {debriefInput,debrief,meetingPreview} from '../orchestrator/debrief.js';
 import { voiceInput, transcript, voiceCheck } from '../orchestrator/voice.js';
 import { briefing } from '../orchestrator/briefing.js';
@@ -131,6 +132,7 @@ office.get('/', async (_req, res) => {
   ]);
   res.json({
     voice: getConfig().COMMERCIAL_VOICE && voiceCheck()==='passed' && _req.user?.uid !== 'hub-proxy',
+    whatsapp: await whatsappStatus(db,readWhatsApp()),
     briefing: await briefing(db),
     crmDrafts: (
       await db.query(

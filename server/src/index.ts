@@ -1,3 +1,5 @@
+import {robertoRouter} from './routes/roberto.js';
+import {readWhatsApp,scheduled} from './orchestrator/roberto.js';
 import {configurePriority,lmStatus} from './llm/priority.js';
 import {modelPower} from './llm/power.js';
 import {modelTestStatus} from './orchestrator/modelTest.js';
@@ -54,6 +56,13 @@ async function bootstrap(): Promise<void> {
       credentials: true,
     })
   );
+  if (!cfg.SEED_DEFAULT_MISSION) {
+    app.use('/api/whatsapp/roberto',robertoRouter(getPool()));
+    setInterval(()=>{
+      const wa=readWhatsApp();
+      if(wa)void scheduled(getPool(),wa).catch(()=>console.warn('[commercial] Avviso interno WhatsApp sospeso'));
+    },30000).unref();
+  }
   app.use(express.json({ limit: '2mb' }));
   app.use(cookieParser());
 
@@ -70,7 +79,7 @@ async function bootstrap(): Promise<void> {
             WHEN bool_or(step>0) THEN 'running'
             ELSE 'queued' END AS comparison FROM sales_replay`);
       res.json({ ok: true, ts: new Date().toISOString(), mcpVersion,
-        release:'commercial-20261215.11', modelPower:cfg.SEED_DEFAULT_MISSION?undefined:modelPower(),
+        release:'commercial-20261215.12', modelPower:cfg.SEED_DEFAULT_MISSION?undefined:modelPower(),
         synthetic:cfg.SEED_DEFAULT_MISSION ? undefined : {stage:modelTestStatus()}, memoryCheck:modelPower()==='idle'?'idle':memoryCheck(), audioCheck:modelPower()==='idle'?'idle':cfg.COMMERCIAL_VOICE ? voiceCheck() : 'disabled', meetingCheck:cfg.SEED_DEFAULT_MISSION ? undefined : debriefStatus(), comparison:lmStatus().held&&status.rows[0].comparison==='running'?'paused':status.rows[0].comparison });
     } catch {
       res.status(503).json({ ok: false });

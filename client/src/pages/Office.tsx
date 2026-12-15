@@ -79,6 +79,7 @@ function DailyBrief({b, open,crm}: {b: Briefing; open: (tab: number) => void;crm
   );
 }
 type OfficeData = {
+  whatsapp?: {configured:boolean; halted:boolean; used:number; limit:number; available:number; recipients:number; delivered:number};
   briefing?: Briefing;
   voice?: boolean;
   crmDrafts?: { id: string; draft: Seed; created: string }[];
@@ -185,7 +186,7 @@ export function Office() {
       if (!document.hidden)
         void api
           .office<OfficeData>()
-          .then((x) => set((old) => (old ? { ...old, team: x.team, srr: x.srr, briefing: x.briefing, actions: x.actions, crmDrafts: x.crmDrafts } : old)))
+          .then((x) => set((old) => (old ? { ...old, whatsapp: x.whatsapp, team: x.team, srr: x.srr, briefing: x.briefing, actions: x.actions, crmDrafts: x.crmDrafts } : old)))
           .catch(() => {});
     }, tab === 0 && !data?.srr?.active ? 60000 : 20000);
     return () => clearInterval(timer);
@@ -285,6 +286,18 @@ export function Office() {
                 setTab(n);
                 if(n===4){follow(undefined);void act({action:'followups'});}
               }} />}
+            {(tab === 0 || tab === 7) && data.whatsapp && (
+              <section className={card} aria-label="Roberto WhatsApp">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <strong>Roberto · WhatsApp interno</strong>
+                  <span>{data.whatsapp.halted ? 'Invii sospesi · verifica costi Meta' :
+                    data.whatsapp.configured ? 'Configurato · '+data.whatsapp.available+' chat aperte su '+data.whatsapp.recipients : 'Da collegare a Meta'}</span>
+                </div>
+                <p>{data.whatsapp.used} di {data.whatsapp.limit} invii impegnati questo mese · {data.whatsapp.delivered} consegne confermate</p>
+                <progress className="w-full" value={data.whatsapp.used} max={data.whatsapp.limit}/>
+                <small>Solo risposte entro 24 ore. Scrivi ATTIVA per ricevere gli avvisi, STOP per disattivarli.</small>
+              </section>
+            )}
             {tab === 0 && data.srr && (
               <div className={card}>
                 <strong>
@@ -332,7 +345,7 @@ export function Office() {
                 <summary className="font-semibold cursor-pointer">Controlli automatici</summary>
                 <p>
                   Con ricerca autonoma attiva · ricerca continua a coda libera e approfondimenti interni ·
-                  gare ogni 2 ore · posta e WhatsApp non collegati
+                  gare ogni 2 ore · invii ai clienti solo manuali
                 </p>
                 {data.checks.map((j) => (
                   <div key={j.name} className="border-t py-2">
@@ -835,7 +848,7 @@ export function Office() {
                 ['Internet', 'GLEIF, TED, Indice PA e Google News'],
                 ['Brave Search', data.brave ? 'Configurato' : 'Chiave API mancante'],
                 ['Proposte CRM', 'Conferma personale in Eco CRM'],
-                ['Email e WhatsApp', 'Bozze nelle app · invio manuale'],
+                ['Email e WhatsApp ai clienti', 'Bozze nelle app · invio manuale'],
                 ['Google Calendar', 'Conferma in Eco CRM · richiede calendario collegato'],
               ].map(([key, v]) => (
                 <div key={key} className={card}>
