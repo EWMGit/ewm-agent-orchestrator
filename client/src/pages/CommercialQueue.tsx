@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -14,7 +14,7 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react';
-import { api, type CommercialCase } from '../api/client';
+import { api, getActiveNodeId, type CommercialCase } from '../api/client';
 import { Banner, Button, Capsule, EmptyState, Section } from '../ui';
 
 const ROLES = [
@@ -48,7 +48,9 @@ function fmtDate(value: string) {
 
 type CaseFilter = 'all' | 'active' | 'done' | 'blocked';
 
-export function CommercialQueue() {
+export function CommercialQueue({showQueue}: {showQueue:boolean}) {
+  const [node] = useState(getActiveNodeId);
+  const requestId = useRef(0);
   const [data, setData] = useState<Awaited<ReturnType<typeof api.cases>>>();
   const [company, setCompany] = useState('');
   const [evidence, setEvidence] = useState('');
@@ -61,24 +63,29 @@ export function CommercialQueue() {
   const [offline, setOffline] = useState(false);
 
   async function refresh() {
+    if (!node || node !== getActiveNodeId()) return;
+    const request = ++requestId.current;
     try {
-      setData(await api.cases());
+      const next = await api.cases();
+      if (request !== requestId.current) return;
+      setData(next);
       setOffline(false);
     } catch {
-      setOffline(true);
+      if (request === requestId.current) setOffline(true);
     }
   }
 
   useEffect(() => {
     void refresh();
     const timer = setInterval(refresh, 10_000);
-    return () => clearInterval(timer);
+    return () => { ++requestId.current; clearInterval(timer); };
   }, []);
 
   async function act(fn: () => Promise<unknown>) {
     setBusy(true);
     setError('');
     try {
+      if(!node || node!==getActiveNodeId()) throw Error('Seleziona di nuovo il nodo commerciale.');
       await fn();
       await refresh();
     } catch (e) {
@@ -111,14 +118,31 @@ export function CommercialQueue() {
       )}
       {error && <Banner kind="error">{error}</Banner>}
 
-      {/* Panoramica stato + KPI */}
       <Section
-        title="Pipeline commerciale"
+        title="Modelli e pausa"
         accessory={
           <div className="flex flex-wrap items-center gap-2">
             {data && (
-              <Capsule tint={offline ? 'red' : data.paused ? 'orange' : 'green'} dot live={!offline && !data.paused}>
-                {offline ? 'Offline' : data.paused ? 'In pausa' : 'Attivo'}
+              <Capsule
+                tint={
+                  offline ? 'red' : data.paused || data.held || data.power !== 'active' ? 'orange' : 'green'
+                }
+                dot
+                live={!offline && !data.paused && !data.held && data.power === 'active'}
+              >
+                {offline
+                  ? 'Offline'
+                  : data.power === 'idle'
+                    ? 'Modelli scaricati dalla RAM'
+                    : data.power === 'retry'
+                      ? 'Verifica modelli in corso · nuovo tentativo'
+                      : data.power === 'loading'
+                        ? 'Caricamento modelli'
+                        : data.power === 'unloading'
+                          ? 'Rilascio memoria'
+                          : data.paused
+                            ? 'In pausa'
+                            : 'Attivo'}
               </Capsule>
             )}
             {data && (
@@ -129,7 +153,7 @@ export function CommercialQueue() {
                 onClick={() => act(data.paused ? api.resume : api.pause)}
                 icon={data.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
               >
-                {data.paused ? 'Avvia' : 'Pausa'}
+                {data.paused ? (data.held ? 'Togli pausa manuale' : 'Riprendi e ricarica') : 'Pausa manuale'}
               </Button>
             )}
             <Button
@@ -143,8 +167,73 @@ export function CommercialQueue() {
             </Button>
           </div>
         }
-        footer="Solo proposte interne: gli agenti non inviano email e non modificano il CRM."
+        footer="La pausa conserva i risultati salvati. Il passaggio interrotto può essere ripetuto."
       >
+        <div className="space-y-5 p-5">
+          {!data && !offline && <p role="status">Verifica dei modelli in corso…</p>}
+          {data && !data.power && <p>Questo nodo non espone i controlli di memoria.</p>}
+          {data?.power && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[var(--fill)] p-3">
+              <label className="flex items-center gap-2 w-full font-semibold">
+                <input
+                  type="checkbox"
+                  className="h-6 w-11 cursor-pointer appearance-none rounded-full bg-gray-400 p-0.5 transition-colors checked:bg-emerald-600 before:block before:size-5 before:rounded-full before:bg-white before:shadow before:transition-transform checked:before:translate-x-5 disabled:opacity-50"
+                  role="switch"
+                  checked={!!data.lm_priority}
+                  disabled={busy || offline}
+                  onChange={(e) => {
+                    const enabled = e.target.checked;
+                    void act(() => api.lmPriority(enabled));
+                  }}
+                />
+                Priorità a LM Studio
+              </label>
+              <p className="w-full">
+                {data.lm === 'unknown'
+                  ? 'Segnale LM Studio assente'
+                  : data.lm === 'loaded'
+                    ? 'LM Studio ha un modello in memoria'
+                    : 'LM Studio senza modello attivo'}
+                {data.held
+                  ? ' · Agents attende il via libera.'
+                  : !data.lm_priority
+                    ? ' · Entrambe le IA possono lavorare insieme.'
+                    : ''}
+              </p>
+              <strong>
+                {data.resume_at
+                  ? 'Ripresa programmata · ' +
+                    new Date(data.resume_at).toLocaleString('it-IT', {
+                      timeZone: 'Europe/Rome',
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }) +
+                    ' (Roma)'
+                  : data.paused
+                    ? 'In pausa fino alla ripresa manuale'
+                    : 'Pausa temporanea'}
+              </strong>
+              {([15, 30, 60, 120, 240] as const).map((m) => (
+                <Button key={m} disabled={busy || offline} onClick={() => act(() => api.timedPause(m))}>
+                  {m < 60 ? m + ' min' : m === 60 ? '1 ora' : m / 60 + ' ore'}
+                </Button>
+              ))}
+              {data.resume_at && (
+                <Button disabled={busy || offline} onClick={() => act(api.pause)}>
+                  Resta in pausa senza timer
+                </Button>
+              )}
+              <small className="w-full text-label-2">
+                Il timer parte dal clic e funziona anche a browser chiuso. Con la priorità attiva, alla scadenza Agents attende che LM Studio liberi il modello.
+              </small>
+            </div>
+          )}
+        </div>
+      </Section>
+      {showQueue && <>
+      <Section title="Pipeline commerciale">
         <div className="space-y-5 p-5">
           {/* 4 KPI principali */}
           {data?.stats ? (
@@ -223,7 +312,7 @@ export function CommercialQueue() {
                 {data.discovery.enabled && (
                   <p className="flex items-center gap-1.5 text-[12px] text-label-2">
                     <Clock className="size-3.5 shrink-0" aria-hidden />
-                    {data.paused
+                    {data.paused || data.held
                       ? 'In attesa della ripresa del nodo'
                       : Date.parse(data.discovery.next_run) <= Date.now()
                         ? 'Pronta appena coda e risorse sono libere'
@@ -235,7 +324,7 @@ export function CommercialQueue() {
                 {data.discovery.enabled && (
                   <Button
                     variant="gray"
-                    disabled={busy || offline || data.paused || Date.parse(data.discovery.next_run) <= Date.now()}
+                    disabled={busy || offline || data.paused || data.held || Date.parse(data.discovery.next_run) <= Date.now()}
                     onClick={() => act(api.searchNow)}
                     icon={<Search className="size-3.5" />}
                   >
@@ -514,6 +603,7 @@ export function CommercialQueue() {
           )}
         </div>
       </Section>
+      </>}
     </div>
   );
 }

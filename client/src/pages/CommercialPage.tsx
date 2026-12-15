@@ -163,13 +163,9 @@ export function CommercialPage() {
         }
       />
 
+      <CommercialQueue showQueue={subTab === 'queue'} />
       {subTab === 'office' && <Office />}
-      {subTab === 'queue' && (
-        <>
-          <PdfCase />
-          <CommercialQueue />
-        </>
-      )}
+      {subTab === 'queue' && <PdfCase />}
 
       {subTab === 'research' && (
         <div className="space-y-6">
