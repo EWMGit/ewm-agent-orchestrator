@@ -108,6 +108,8 @@ export async function incoming(db: Pool, cfg: Config, m: Input, at = new Date(),
     recentSrr = consent.rows[0].recent_srr;
   }
   let customAnswer = start ? undefined : srrGovernanceAnswer(cmd ?? '', recentSrr);
+  const greeting = /^(?:(?:ciao|salve|buongiorno|buonasera|ehi)(?:[,!\s]+roberto)?(?:[,!\s]+(?:come (?:stai|va)|tutto bene))?|come (?:stai|va)|tutto bene)[?!.\s]*$/iu.test(cmd ?? '');
+  if (greeting) customAnswer = 'Ciao! Tutto bene, grazie. Dimmi pure come posso aiutarti. Scrivi AIUTO per vedere cosa puoi chiedermi.';
   const requestedHelp = /^(?:aiuto|help|comandi)[?!]*$/iu.test(cmd ?? '');
   if (requestedHelp) {
     customAnswer = [
@@ -143,14 +145,14 @@ export async function incoming(db: Pool, cfg: Config, m: Input, at = new Date(),
     action = 'knowledge';
     remember = true;
   } else {
-    action = start ? 'welcome' : requestedHelp ? 'help' : customAnswer ? 'srr' : await intent(cmd ?? '');
+    action = start ? 'welcome' : greeting ? 'greeting' : requestedHelp ? 'help' : customAnswer ? 'srr' : await intent(cmd ?? '');
     remember = !!(knowledgeEnabled && question && action === 'srr');
   }
   const key = action === 'help' && !requestedHelp ? 'help-' + romeDate(at) : eventKey;
   await notify(db, cfg, m.from, key, action, at, send, customAnswer, remember ? question : undefined);
 }
 
-type Action = 'knowledge' | 'pending' | 'blocked' | 'srr' | 'welcome' | 'due' | 'status' | 'summary' | 'help' | 'noon' | 'evening' | 'morning';
+type Action = 'greeting' | 'knowledge' | 'pending' | 'blocked' | 'srr' | 'welcome' | 'due' | 'status' | 'summary' | 'help' | 'noon' | 'evening' | 'morning';
 async function body(db: Pool, action: Action, at: Date) {
   const hint = 'Scrivi AIUTO per vedere i comandi. STOP disattiva gli avvisi.';
   if (action === 'welcome')
