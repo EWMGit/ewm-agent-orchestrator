@@ -54,3 +54,11 @@ export function asksForTodayTasks(question: string) {
     && /\b(?:che|qual[ei]|ho|mie|fare|priorit[àa]|elencami|mostrami)(?![\p{L}\p{N}])/iu.test(question)
     && !/\b(?:con|client[ei]|aziend[ae]|gare|dossier|srr)\b/iu.test(question);
 }
+
+export function taskBoardFollowUp(question: string, previousAnswer: string) {
+  if (!previousAnswer.startsWith('Eco CRM · Task aperte')) return;
+  if (!/\b(?:dettagli|spiegami|approfondisci|quell[ei]|quest[ei]|scadut\w*)\b/iu.test(question)) return;
+  if (/\b(?:in ritardo|scadut\w*)\b/iu.test(question)) return 'overdue';
+  if (/\boggi\b/iu.test(question)) return 'today';
+  return 'both';
+}

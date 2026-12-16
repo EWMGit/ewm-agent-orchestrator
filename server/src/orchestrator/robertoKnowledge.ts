@@ -6,7 +6,7 @@ import { ollamaClient } from '../llm/ollamaClient.js';
 import { modelBlocked } from '../llm/power.js';
 import { lmStatus } from '../llm/priority.js';
 import { briefing } from './briefing.js';
-import { asksForCrmDeadlines, asksForTodayTasks, readCrm } from './robertoCrmReads.js';
+import { asksForCrmDeadlines, asksForTodayTasks, readCrm, taskBoardFollowUp } from './robertoCrmReads.js';
 import { selectProducts } from './products.js';
 import { srrGovernanceAnswer } from './robertoSrr.js';
 
@@ -116,11 +116,13 @@ export async function knowledgeAnswer(db: Pool, question: string, context: Turn[
       ? `Eco CRM · Contatti con follow-up aperti: ${due.contacts}. Prima scadenza già passata: ${due.overdue}. Prima scadenza oggi: ${due.today}. Senza scadenza registrata: ${due.undated}.`
       : 'Le scadenze di Eco CRM sono temporaneamente indisponibili.';
   }
-  if (asksForTodayTasks(question)) {
+  const taskFollowUp = taskBoardFollowUp(question, context.at(-1)?.answer ?? '');
+  if (asksForTodayTasks(question) || taskFollowUp) {
     const tasks = await deadline(readCrm({action:'taskBoard'},at), 7500, null);
     if (!tasks) return 'La lista Task di Eco CRM non è disponibile. Puoi consultarla su https://crm.ewm.ct.it/.';
     if (!tasks.length) return 'Eco CRM · Nessuna task aperta per oggi o in ritardo.';
-    const sections = (['today','overdue'] as const).map(section => {
+    const sections = (['today','overdue'] as const).filter(section =>
+      !taskFollowUp || taskFollowUp === 'both' || taskFollowUp === section).map(section => {
       const rows = tasks.filter(task => task.section === section);
       const total = rows[0]?.total ?? 0;
       const title = section === 'today' ? 'Oggi' : 'In ritardo';
@@ -136,6 +138,7 @@ export async function knowledgeAnswer(db: Pool, question: string, context: Turn[
         output.push(label);
       }
     }
+    if (taskFollowUp) output.push('', 'Da questa vista posso leggere i titoli e le scadenze. Apri la task nel CRM per vedere eventuali note.');
     output.push('', 'Lista completa · https://crm.ewm.ct.it/');
     return output.join('\n');
   }
@@ -145,7 +148,7 @@ export async function knowledgeAnswer(db: Pool, question: string, context: Turn[
   const recent = prior?.question ?? '';
   const previousSubject = [...context].reverse().map(turn => turn.question)
     .find(text => !/^(?:e\b|(?:ma\s+)?(?:di|su) (?:lei|lui|loro)\b)/iu.test(text)) ?? recent;
-  const isFollowUp = /^(?:e\b|(?:ma\s+)?(?:di|su) (?:lei|lui|loro)\b)|\b(?:lui|lei|loro|quest[ao]|quell[ao]|sua|suo)\b/iu.test(question);
+  const isFollowUp = /^(?:e\b|(?:ma\s+)?(?:di|su) (?:lei|lui|loro)\b)|\b(?:lui|lei|loro|quest[ao]|quell[aoei]|sua|suo)\b/iu.test(question);
   const query = isFollowUp ? question + ' ' + previousSubject : question;
   const governance = srrGovernanceAnswer(question, false) ??
     (isFollowUp && /\b(srr|governance)\b/iu.test(recent + ' ' + (prior?.answer ?? ''))
