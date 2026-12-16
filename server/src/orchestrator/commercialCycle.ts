@@ -139,7 +139,9 @@ const services = {
   async infer(messages: ReturnType<typeof promptFor>, step?: number) {
     const config = getConfig();
     const senior = step === 0 || step === 4;
-    const model = (senior && config.COMMERCIAL_REVIEW_MODEL) || config.DEFAULT_MODEL;
+    const research = senior || step === 1 || step === 2 || step === undefined;
+    const model = (research ? config.COMMERCIAL_REVIEW_MODEL : config.COMMERCIAL_CHAT_MODEL)
+      || config.DEFAULT_MODEL;
     if (/cloud/i.test(model)) throw new Error('Modello remoto escluso');
     const res = await ollamaClient.chat({
       model,

@@ -13,7 +13,7 @@ async function local(question: string) {
   busy = true;
   try {
     const result = await ollamaClient.chat({
-      model: cfg.DEFAULT_MODEL, numCtx: 2048, numThread: 2, numPredict: 14, think: false,
+      model: cfg.COMMERCIAL_CHAT_MODEL || cfg.DEFAULT_MODEL, numCtx: 2048, numThread: 8, numPredict: 14, think: false,
       temperature: 0, timeoutMs: 6500, transientRetries: 0,
       format: {type:'string',enum:[...choices]},
       messages: [

@@ -126,7 +126,7 @@ async function synthesize(question: string, context: Turn[], evidence: Evidence[
   generating = true;
   try {
     const request = ollamaClient.chat({
-      model: config.DEFAULT_MODEL, numCtx: 4096, numThread: 2, numPredict: 260,
+      model: config.COMMERCIAL_CHAT_MODEL || config.DEFAULT_MODEL, numCtx: 4096, numThread: 8, numPredict: 260,
       timeoutMs: 12000, transientRetries: 0, think: false, temperature: 0,
       format: { type:'object', properties:{ answer:{type:'string'}, sources:{type:'array',items:{type:'integer'}} }, required:['answer','sources'] },
       messages: [

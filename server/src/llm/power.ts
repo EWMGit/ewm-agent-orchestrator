@@ -39,7 +39,7 @@ export async function reconcile(sleep: boolean, warm: boolean, signal: AbortSign
         await (await request(url, { model, keep_alive: 0, stream: false })).json();
       return (await loaded()).length === 0;
     }
-    const model = cfg.DEFAULT_MODEL;
+    const model = cfg.COMMERCIAL_CHAT_MODEL || cfg.DEFAULT_MODEL;
     if ((await loaded()).some((name) => name === model || name === model + ':latest')) return true;
     if (/cloud/i.test(model)) throw Error('Solo modelli locali');
     await (

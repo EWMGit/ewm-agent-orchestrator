@@ -11,6 +11,7 @@ const envSchema = z.object({
     .default('postgres://orchestrator:orchestrator_dev_pass@localhost:5432/orchestrator'),
   OLLAMA_BASE_URL: z.string().url().default('http://ollama:11434'),
   COMMERCIAL_EMBED_MODEL: z.string().optional(),
+  COMMERCIAL_CHAT_MODEL: z.string().optional(),
   COMMERCIAL_REVIEW_MODEL: z.string().optional(),
   COMMERCIAL_VOICE: z.string().optional().transform(v => v === 'true'),
   COMMERCIAL_CONTEXT: z.coerce.number().int().min(4096).max(16384).default(4096),
@@ -65,6 +66,10 @@ export function getConfig(): AppConfig {
     cfg.SESSION_SECRET === 'dev-only-insecure-session-secret-change-in-prod'
   ) {
     throw new Error('SESSION_SECRET must be set to a strong random value in production');
+  }
+  if (!cfg.SEED_DEFAULT_MISSION) {
+    cfg.COMMERCIAL_CHAT_MODEL ||= 'lfm3:1.7b';
+    cfg.COMMERCIAL_REVIEW_MODEL ||= 'qwen3.5:9b';
   }
   cfg.WORKSPACES_DIR = path.resolve(cfg.WORKSPACES_DIR);
   cachedConfig = cfg;
