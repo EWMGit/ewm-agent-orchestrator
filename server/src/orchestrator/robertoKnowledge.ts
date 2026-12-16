@@ -6,7 +6,7 @@ import { ollamaClient } from '../llm/ollamaClient.js';
 import { modelBlocked } from '../llm/power.js';
 import { lmStatus } from '../llm/priority.js';
 import { briefing } from './briefing.js';
-import { asksForCrmDeadlines, readCrm } from './robertoCrmReads.js';
+import { asksForCrmDeadlines, asksForTodayTasks, readCrm } from './robertoCrmReads.js';
 import { selectProducts } from './products.js';
 import { srrGovernanceAnswer } from './robertoSrr.js';
 
@@ -116,6 +116,8 @@ export async function knowledgeAnswer(db: Pool, question: string, context: Turn[
       ? `Eco CRM · Contatti con follow-up aperti: ${due.contacts}. Prima scadenza già passata: ${due.overdue}. Prima scadenza oggi: ${due.today}. Senza scadenza registrata: ${due.undated}.`
       : 'Le scadenze di Eco CRM sono temporaneamente indisponibili.';
   }
+  if (asksForTodayTasks(question))
+    return deadline(readCrm({action:'priorities',today:true},at), 7500, 'Eco CRM non ha risposto in tempo. Riprova tra poco.');
   if (asksForCrmPriorities(question))
     return deadline(readCrm({action:'priorities'}), 7500, 'Eco CRM non ha risposto in tempo. Riprova tra poco.');
   const prior = context.at(-1);

@@ -5,9 +5,9 @@ export function asksForCrmPriorities(question: string) {
     && /\b(?:crm|mie|dovrei|veloc\w*|priorit[àa]|urgenti|prima|sbrigare)(?![\p{L}\p{N}])/iu.test(question);
 }
 
-export async function crmPriorities() {
+export async function crmPriorities(today?: string) {
   if (!crmConfigured()) return 'La vista in sola lettura di Eco CRM è indisponibile.';
-  const rows = await openFollowups();
+  const rows = await openFollowups(today);
   const unique = new Set<string>();
   const suggestions: string[] = [];
   for (const {title, company, pending, next_due} of rows) {
@@ -19,9 +19,12 @@ export async function crmPriorities() {
     suggestions.push(`${suggestions.length + 1}. ${label} · ${pending} in sospeso · ${date}`);
     if (suggestions.length === 3) break;
   }
-  if (!suggestions.length) return 'Eco CRM · La vista consultata non mostra follow-up da fare.';
+  if (!suggestions.length) return today
+    ? 'Eco CRM · Nessun contatto con prima scadenza oggi o già passata.'
+    : 'Eco CRM · La vista consultata non mostra follow-up da fare.';
   return [
-    'Eco CRM · Contatti da cui partire, ordinati per scadenza',
+    today ? 'Eco CRM · Follow-up con prima scadenza oggi o già passata'
+      : 'Eco CRM · Contatti da cui partire, ordinati per scadenza',
     ...suggestions,
     '',
     'Apri il primo contatto e controlla che cosa è rimasto da fare. La vista mostra le scadenze per contatto. Per sapere a chi è assegnata l’attività e quanto richiede, serve aprire il follow-up nel CRM.',

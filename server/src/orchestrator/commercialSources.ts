@@ -112,12 +112,13 @@ export async function relationship(contact: string) {
   return result.rows[0];
 }
 
-export async function openFollowups() {
+export async function openFollowups(through?: string) {
   if (!(await checkCrmRead())) return [];
   const result = await crmPool()
     .query(`SELECT c.id,c.title,c.company,r.next_due::text AS next_due,r.pending,r.last_activity::date::text AS last_activity
  FROM ewm_commercial.relationships r JOIN ewm_commercial.contacts c USING(id)
- WHERE r.pending>0 ORDER BY r.next_due NULLS LAST LIMIT 30`);
+ WHERE r.pending>0 AND ($1::date IS NULL OR r.next_due <= $1::date)
+ ORDER BY r.next_due NULLS LAST,c.title,c.id LIMIT 30`, [through ?? null]);
   return result.rows;
 }
 

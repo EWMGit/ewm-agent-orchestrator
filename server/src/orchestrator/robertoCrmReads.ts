@@ -7,7 +7,7 @@ export const crmReadRequest = z.discriminatedUnion('action', [
   z.object({ action: z.literal('contacts'), terms: z.array(z.string().trim().min(2).max(100)).min(1).max(9) }).strict(),
   z.object({ action: z.literal('history'), id: z.string().uuid() }).strict(),
   z.object({ action: z.literal('deadlines') }).strict(),
-  z.object({ action: z.literal('priorities') }).strict(),
+  z.object({ action: z.literal('priorities'), today: z.boolean().optional() }).strict(),
 ]);
 
 type Request = z.input<typeof crmReadRequest>;
@@ -32,7 +32,7 @@ export async function readCrm(request: z.input<typeof crmReadRequest>, at = new 
     case 'deadlines':
       return dueContacts(romeDate(at));
     case 'priorities':
-      return crmPriorities();
+      return crmPriorities(query.today ? romeDate(at) : undefined);
   }
 }
 
@@ -42,4 +42,11 @@ export function asksForCrmDeadlines(question: string) {
   return crm.test(question)
     && /\b(?:scadenz\w*|scadut\w*|in ritardo|arretrat\w*)\b/iu.test(question)
     && /\b(?:quant\w*|riepilogo|conteggio|totale)\b/iu.test(question);
+}
+
+export function asksForTodayTasks(question: string) {
+  return /\boggi\b/iu.test(question)
+    && /\b(?:task|attivit[àa]|follow[ -]?up|cose da fare|promemoria)(?![\p{L}\p{N}])/iu.test(question)
+    && /\b(?:che|qual[ei]|ho|mie|fare|priorit[àa]|elencami|mostrami)(?![\p{L}\p{N}])/iu.test(question)
+    && !/\b(?:con|client[ei]|aziend[ae]|gare|dossier|srr)\b/iu.test(question);
 }
