@@ -68,11 +68,13 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
         const time = new Date(+studyTime + offset);
         return incoming(db,knowledge,{from,id,type:'text',text:{body:text},timestamp:String(+time/1000)},time,send);
       };
+      await askKnowledge('knowledge-catalogue','Che cosa offre Hotel Rifiuti Zero?',8000);
+      assert.match(texts.at(-1) ?? '',/Catalogo EWM · Hotel Rifiuti Zero/);
       await askKnowledge('knowledge-1','Cosa sai del dossier Quarzo?',10000);
       assert.match(texts.at(-1) ?? '',/Dossier Quarzo/);
       await askKnowledge('knowledge-2','E di lui cosa sappiamo?',12000);
       assert.match(texts.at(-1) ?? '',/Specifiche verificate/);
-      assert.equal((await db.query('SELECT 1 FROM roberto_wa_turn')).rowCount,2);
+      assert.equal((await db.query('SELECT 1 FROM roberto_wa_turn')).rowCount,3);
       const before = texts.length;
       await askKnowledge('knowledge-2','E di lui cosa sappiamo?',12000);
       assert.equal(texts.length,before);

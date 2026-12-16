@@ -125,13 +125,18 @@ export async function knowledgeAnswer(db: Pool, question: string, context: Turn[
     detail: item.capability + ' ' + item.limit,
     url: item.url,
   }));
+  // Questions about what a named product does should use the product sheet first.
+  if (catalogue.length && /\b(offr\w*|funzion\w*|prodott\w*|servizi\w*|modul\w*|caratteristiche|che cos[e’è]+)\b/iu.test(question)
+      && !/\b(cliente|contatto|crm|gare|dossier|pratiche|preventiv\w*|usato|usa)\b/iu.test(question))
+    return catalogue.slice(0, 2).map(item =>
+      item.title + '\n' + item.detail + (item.url ? '\n' + item.url : '')).join('\n\n');
   const [crm, dossiers, overview] = await Promise.all([
     deadline(crmEvidence(terms,query),6500,null),
     deadline(dossierEvidence(db,terms),3500,[]),
     /\b(attivit\w*|decisioni|dossier|gare|scad\w*|commerciale|bozze|pratiche|avanzamento|aggiornamenti)\b/iu.test(query)
       ? deadline(briefing(db,at),3500,null) : null,
   ]);
-  const evidence = [...(crm ?? []), ...dossiers, ...catalogue];
+  const evidence = [...(crm ?? []).slice(0, 2), ...catalogue, ...dossiers];
   if (overview) evidence.push({
     title: 'EWM Agents · Situazione commerciale',
     detail: `Gare entro dopodomani ${overview.due}, oggi ${overview.urgent}. Decisioni in attesa ${overview.pending}. Bozze CRM aperte ${overview.drafts}. Pratiche bloccate ${overview.blocked}.`,
