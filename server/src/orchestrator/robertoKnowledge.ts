@@ -1,3 +1,4 @@
+import { asksForCrmPriorities, crmPriorities } from './robertoCrmPriorities.js';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { getConfig } from '../config.js';
@@ -109,6 +110,8 @@ async function synthesize(question: string, context: Turn[], evidence: Evidence[
 export async function knowledgeAnswer(db: Pool, question: string, context: Turn[], at: Date) {
   if (/^(?:roberto[, ]+)?(?:invia(?:gli|le)?|manda(?:gli|le)?|contatta|cancella|elimina|modifica|approva|aggiorna|crea|assegna)\b/iu.test(question))
     return 'Qui posso cercare informazioni e aiutarti a preparare una modifica. Per confermarla, usa EWM Agents.';
+  if (asksForCrmPriorities(question))
+    return deadline(crmPriorities(), 7500, 'Eco CRM non ha risposto in tempo. Riprova tra poco.');
   const prior = context.at(-1);
   const recent = prior?.question ?? '';
   const previousSubject = [...context].reverse().map(turn => turn.question)
