@@ -53,6 +53,16 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
       assert.equal(texts.length,3);
       assert.match(texts[2],/oggi 1/);
       await db.query("DELETE FROM sales_notices WHERE code='test-wa'");
+      const ask = (id: string, text: string, time: Date) => incoming(db,wa,{
+        from,id,type:'text',text:{body:text},timestamp:String(Math.floor(+time/1000)),
+      },time,send);
+      const studyTime = new Date('2026-12-15T12:05:00Z');
+      await ask('srr-study','Come siamo messi con le SRR siciliane?',studyTime);
+      assert.match(texts.at(-1) ?? '',/Ambiti esaminati/);
+      await ask('srr-where','E ad Enna?',new Date(+studyTime+5000));
+      assert.match(texts.at(-1) ?? '',/Antonio Licciardo/);
+      assert.match(texts.at(-1) ?? '',/https:\/\/www.ennalive.it/);
+
     }
     const {syntheticResults} = await import('../orchestrator/modelTest.js');
     assert.deepEqual(await syntheticResults(db),[]);

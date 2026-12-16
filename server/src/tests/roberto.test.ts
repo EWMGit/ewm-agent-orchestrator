@@ -50,6 +50,7 @@ test(
       await db.query(
         await readFile(new URL('../db/migrations/021_roberto_whatsapp.sql', import.meta.url), 'utf8'),
       );
+      await db.query(await readFile(new URL('../db/migrations/023_roberto_whatsapp_topic.sql', import.meta.url), 'utf8'));
       const at = new Date('2026-12-15T07:30:00Z');
       const msg = (from: string, id: string, body = 'ATTIVA', when = at) => ({
         from,
@@ -145,4 +146,14 @@ test('Domande naturali, sola lettura e fallback del modello',async()=>{
   assert.equal(await intent('Come va?',async()=> 'summary'),'summary');
   assert.equal(await intent('Come va?',async()=> 'send'),'help');
   assert.equal(await intent('Come va?',async()=>{throw Error()}),'help');
+});
+
+test('Le domande sulla governance SRR risolvono località e ambiguità', async () => {
+  const { srrGovernanceAnswer } = await import('../orchestrator/robertoSrr.js');
+  assert.match(srrGovernanceAnswer('Mi ricordi chi c’è ad Enna?', false) ?? '', /Antonio Licciardo/);
+  assert.match(srrGovernanceAnswer('E a Enna?', true) ?? '', /Salvatore Messina/);
+  assert.match(srrGovernanceAnswer('E a Catania?', true) ?? '', /Quale SRR/);
+  assert.match(srrGovernanceAnswer('E Catania nord?', true) ?? '', /Concetto Stagnitti/);
+  assert.equal(srrGovernanceAnswer('Ci sono gare a Enna?', true), undefined);
+  assert.equal(srrGovernanceAnswer('Contatta il presidente a Enna', true), undefined);
 });

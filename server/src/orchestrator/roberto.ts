@@ -1,3 +1,4 @@
+import { srrGovernanceAnswer } from './robertoSrr.js';
 import { intent } from './robertoIntent.js';
 import { entities } from './srrData.js';
 import { createHmac } from 'node:crypto';
@@ -83,13 +84,25 @@ export async function incoming(db: Pool, cfg: Config, m: Input, at = new Date(),
     [peer, stamp, start, stop],
   );
   if (stop || at.getTime() - stamp.getTime() > 15 * 60000) return;
+  let recentSrr = false;
   if (!start) {
-    const consent = await db.query('SELECT 1 FROM roberto_wa_chat WHERE peer=$1 AND consent_at IS NOT NULL AND (stopped_at IS NULL OR stopped_at<consent_at)',[peer]);
+    const consent = await db.query(
+      `SELECT EXISTS (
+        SELECT 1 FROM roberto_wa_out
+        WHERE peer=$1 AND topic='srr' AND state IN ('accepted','delivered')
+          AND created > $2::timestamptz - interval '30 minutes'
+          AND created >= consent_at
+      ) AS recent_srr FROM roberto_wa_chat
+      WHERE peer=$1 AND consent_at IS NOT NULL AND (stopped_at IS NULL OR stopped_at<consent_at)`,
+      [peer, at],
+    );
     if (!consent.rowCount) return;
+    recentSrr = consent.rows[0].recent_srr;
   }
-  const action = start ? 'welcome' : await intent(cmd ?? '');
+  const governance = start ? undefined : srrGovernanceAnswer(cmd ?? '', recentSrr);
+  const action = start ? 'welcome' : governance ? 'srr' : await intent(cmd ?? '');
   const key = action === 'help' ? 'help-' + romeDate(at) : 'reply-' + m.id;
-  await notify(db, cfg, m.from, key, action, at, send);
+  await notify(db, cfg, m.from, key, action, at, send, governance);
 }
 
 type Action = 'pending' | 'blocked' | 'srr' | 'welcome' | 'due' | 'status' | 'summary' | 'help' | 'noon' | 'evening' | 'morning';
@@ -152,20 +165,20 @@ async function body(db: Pool, action: Action, at: Date) {
 
 // Reserve before calling Meta. Ambiguous failures and lost acknowledgments
 // consume a slot and are never retried. The singleton lock covers all workers.
-async function reserve(db: Pool, peer: string, event: string, at: Date) {
+async function reserve(db: Pool, peer: string, event: string, at: Date, topic: 'srr' | null) {
   const c = await db.connect();
   try {
     await c.query('BEGIN');
     await c.query('SELECT id FROM roberto_wa_guard FOR UPDATE');
     const result = await c.query(
-      `INSERT INTO roberto_wa_out(event_key,peer,period,created)
-      SELECT $1,peer,$3,$4 FROM roberto_wa_chat
+      `INSERT INTO roberto_wa_out(event_key,peer,period,created,topic)
+      SELECT $1,peer,$3,$4,$6 FROM roberto_wa_chat
       WHERE peer=$2 AND consent_at IS NOT NULL AND (stopped_at IS NULL OR consent_at>stopped_at)
       AND last_in > $4::timestamptz - interval '23 hours 55 minutes' AND last_in <= $4
       AND EXISTS(SELECT 1 FROM roberto_wa_guard WHERE NOT halted)
       AND (SELECT count(*) FROM roberto_wa_out WHERE period=$3)<$5
       ON CONFLICT DO NOTHING RETURNING event_key`,
-      [event, peer, period(at), at, limit],
+      [event, peer, period(at), at, limit, topic],
     );
     await c.query('COMMIT');
     return result.rowCount === 1;
@@ -184,12 +197,13 @@ async function notify(
   action: Action,
   at: Date,
   send: typeof fetch,
+  governance?: string,
 ) {
   if (!cfg.recipients.includes(to)) return;
   const peer = digest(cfg, to),
     event = digest(cfg, peer + '|' + key);
-  const text = await body(db, action, at);
-  if (!text || !(await reserve(db, peer, event, at))) return;
+  const text = governance ?? await body(db, action, at);
+  if (!text || !(await reserve(db, peer, event, at, action === 'srr' ? 'srr' : null))) return;
   let id: string | null = null;
   let failure = "unconfirmed";
   try {
