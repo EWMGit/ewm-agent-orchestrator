@@ -13,7 +13,7 @@ import { srrGovernanceAnswer } from './robertoSrr.js';
 type Turn = { question: string; answer: string };
 type Evidence = { title: string; detail: string; url?: string };
 const short = (value: unknown, length = 300) => String(value ?? '').replace(/\s+/gu, ' ').trim().slice(0, length);
-const common = new Set(('per dei delle della dello degli dal nel negli nelle dalla che chi cosa come quali quale quanto quando dove cui una uno sono siamo stati stato stata questo questa quella quello loro lui lei oggi ieri domani entro ricordi ricordami dici dimmi sai puoi sapere cerca cercami trovare controlla mostra mostrami avere siamo messi roberto informazioni informazioni ewm nostra nostro abbiamo commerciale ultimi ultime giorni aggiornamenti risulta riguardo contatto azienda aziende scheda dossier crm eco dimmi raccontami rapporto situazione').split(' '));
+const common = new Set(('srl spa srls sapa snc sas scrl per dei delle della dello degli dal nel negli nelle dalla che chi cosa come quali quale quanto quando dove cui una uno sono siamo stati stato stata questo questa quella quello loro lui lei oggi ieri domani entro ricordi ricordami dici dimmi sai puoi sapere cerca cercami trovare controlla mostra mostrami avere siamo messi roberto informazioni informazioni ewm nostra nostro abbiamo commerciale ultimi ultime giorni aggiornamenti risulta riguardo contatto azienda aziende scheda dossier crm eco dimmi raccontami rapporto situazione').split(' '));
 function words(text: string) {
   return [...new Set((text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}-]{2,}/gu) ?? [])
     .filter((part) => !common.has(part)))].slice(0, 9);
@@ -67,6 +67,45 @@ async function dossierEvidence(db: Pool, terms: string[]): Promise<Evidence[]> {
   );
   return rows.map(row => ({ title: short(row.title, 160), detail: short(row.detail, 650), url: webUrl(row.source) }));
 }
+function opportunitySubject(question: string) {
+  return question.match(/\b(?:opportunit[àa]|gara|bando|appalto)\s+(?:di|del(?:la|l['’])?|per|dell['’])\s*([^?!\n]{2,100})[?!.]*$/iu)?.[1]?.trim();
+}
+
+async function opportunityAnswer(db: Pool, subject: string) {
+  const name = subject.replace(/[.\s]+$/gu,'');
+  const { rows } = await db.query(
+    `SELECT n.code,n.buyer,n.title,n.deadline::text AS due,n.link,d.excerpt,
+        lower(regexp_replace(n.buyer,'[^[:alnum:]]','','g')) =
+        lower(regexp_replace($1,'[^[:alnum:]]','','g')) AS exact_buyer
+      FROM sales_notices n LEFT JOIN sales_document_cache d USING(code)
+      WHERE lower(regexp_replace(n.buyer,'[^[:alnum:]]','','g')) =
+        lower(regexp_replace($1,'[^[:alnum:]]','','g'))
+      OR lower(n.code)=lower($1)
+      OR strpos(lower(' '||regexp_replace(n.buyer,'[^[:alnum:]]+',' ','g')||' '),
+        lower(' '||regexp_replace($1,'[^[:alnum:]]+',' ','g')||' '))>0
+      ORDER BY exact_buyer DESC,n.deadline DESC NULLS LAST,n.code LIMIT 4`, [name],
+  );
+  if (!rows.length) return 'Non ho trovato una gara associata a «' + short(name,100) + '». Se hai il codice TED, mandamelo.';
+  const selected = rows.some(row => row.exact_buyer) ? rows.filter(row => row.exact_buyer) : rows;
+  if (selected.length > 1)
+    return ['Ho trovato più gare per «' + short(name,100) + '». Quale vuoi approfondire?', ...selected.map(row =>
+      '• ' + row.code + ' · ' + short(row.title,125))].join('\n');
+  const [row] = selected;
+  const excerpt = short(row.excerpt,8000);
+  const due = row.due?.split('-').reverse().join('/');
+  const time = excerpt.match(/termine per il ricevimento delle offerte\s*:\s*(\d{2}\/\d{2}\/\d{4})\s+(\d{2}:\d{2})(?::\d{2})?/iu);
+  const start = excerpt.match(/data di inizio\s*:\s*(\d{2}\/\d{2}\/\d{4})/iu);
+  const options = excerpt.match(/descrizione delle opzioni\s*:\s*(.{4,220}?)(?=\s+p\.\s*\d|$)/iu);
+  return [
+    'Gara · ' + short(row.buyer,120) + ' · ' + row.code,
+    'Oggetto · ' + short(row.title,320),
+    'Scadenza offerte · ' + (due ? due + (time && time[1] === due ? ' alle ' + time[2] : '') : 'da verificare sul bando'),
+    ...(start ? ['Avvio indicato · ' + start[1]] : []),
+    ...(options ? ['Opzioni · ' + options[1]] : []),
+    ...(webUrl(row.link) ? ['Bando · ' + webUrl(row.link)] : []),
+  ].join('\n');
+}
+
 function webUrl(value: unknown) {
   try {
     const url = new URL(String(value));
@@ -154,6 +193,9 @@ export async function knowledgeAnswer(db: Pool, question: string, context: Turn[
     (isFollowUp && /\b(srr|governance)\b/iu.test(recent + ' ' + (prior?.answer ?? ''))
       ? srrGovernanceAnswer(question, true) : undefined);
   if (governance) return governance;
+  const opportunity = opportunitySubject(question) ?? (isFollowUp ? opportunitySubject(previousSubject) : undefined);
+  if (opportunity)
+    return deadline(opportunityAnswer(db, opportunity),3500,'La ricerca delle gare è temporaneamente indisponibile.');
   const terms = words(query);
   const catalogue = selectProducts(query).map(item => ({
     title: 'Catalogo EWM · ' + item.name,
