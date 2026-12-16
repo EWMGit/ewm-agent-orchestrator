@@ -79,7 +79,7 @@ async function bootstrap(): Promise<void> {
             WHEN bool_or(step>0) THEN 'running'
             ELSE 'queued' END AS comparison FROM sales_replay`);
       res.json({ ok: true, ts: new Date().toISOString(), mcpVersion,
-        release:'commercial-20261215.14', modelPower:cfg.SEED_DEFAULT_MISSION?undefined:modelPower(),
+        release:'commercial-20261216.1', modelPower:cfg.SEED_DEFAULT_MISSION?undefined:modelPower(),
         synthetic:cfg.SEED_DEFAULT_MISSION ? undefined : {stage:modelTestStatus()}, memoryCheck:modelPower()==='idle'?'idle':memoryCheck(), audioCheck:modelPower()==='idle'?'idle':cfg.COMMERCIAL_VOICE ? voiceCheck() : 'disabled', meetingCheck:cfg.SEED_DEFAULT_MISSION ? undefined : debriefStatus(), comparison:lmStatus().held&&status.rows[0].comparison==='running'?'paused':status.rows[0].comparison });
     } catch {
       res.status(503).json({ ok: false });

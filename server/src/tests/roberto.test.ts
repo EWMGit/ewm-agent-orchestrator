@@ -133,3 +133,16 @@ test(
     }
   },
 );
+
+import { intent } from '../orchestrator/robertoIntent.js';
+test('Domande naturali, sola lettura e fallback del modello',async()=>{
+  for (const [q, expected] of [
+    ['Roberto come siamo messi con le SRR siciliane?', 'srr'],
+    ['Hai bozze CRM?', 'pending'], ['Abbiamo gare domani?', 'due'],
+    ['Quali pratiche sono ferme?', 'blocked'], ['Mi fai un riepilogo?', 'summary'],
+    ['Quanti messaggi restano?', 'status'], ['Approva le bozze CRM', 'help'],
+  ]) assert.equal(await intent(q,async()=>{throw Error()}),expected);
+  assert.equal(await intent('Come va?',async()=> 'summary'),'summary');
+  assert.equal(await intent('Come va?',async()=> 'send'),'help');
+  assert.equal(await intent('Come va?',async()=>{throw Error()}),'help');
+});

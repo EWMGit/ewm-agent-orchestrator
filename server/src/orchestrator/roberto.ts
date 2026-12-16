@@ -1,3 +1,5 @@
+import { intent } from './robertoIntent.js';
+import { entities } from './srrData.js';
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Pool } from 'pg';
@@ -44,6 +46,8 @@ export async function whatsappStatus(db: Pool, cfg: Config | null, at = new Date
     rows: [row],
   } = await db.query(
     `SELECT halted,
+    (SELECT state FROM roberto_wa_out ORDER BY created DESC LIMIT 1) AS last_state,
+    (SELECT max(created) FROM roberto_wa_out WHERE state='delivered') AS last_delivery,
     (SELECT count(*)::int FROM roberto_wa_out WHERE period=$1) AS used,
     (SELECT count(*)::int FROM roberto_wa_out WHERE period=$1 AND state='delivered') AS delivered,
     (SELECT count(*)::int FROM roberto_wa_chat WHERE peer=ANY($2) AND consent_at IS NOT NULL AND
@@ -79,25 +83,21 @@ export async function incoming(db: Pool, cfg: Config, m: Input, at = new Date(),
     [peer, stamp, start, stop],
   );
   if (stop || at.getTime() - stamp.getTime() > 15 * 60000) return;
-  const action = start
-    ? 'welcome'
-    : cmd === 'scadenze'
-      ? 'due'
-      : cmd === 'stato'
-        ? 'status'
-        : cmd === 'riepilogo'
-          ? 'summary'
-          : 'help';
+  if (!start) {
+    const consent = await db.query('SELECT 1 FROM roberto_wa_chat WHERE peer=$1 AND consent_at IS NOT NULL AND (stopped_at IS NULL OR stopped_at<consent_at)',[peer]);
+    if (!consent.rowCount) return;
+  }
+  const action = start ? 'welcome' : await intent(cmd ?? '');
   const key = action === 'help' ? 'help-' + romeDate(at) : 'reply-' + m.id;
   await notify(db, cfg, m.from, key, action, at, send);
 }
 
-type Action = 'welcome' | 'due' | 'status' | 'summary' | 'help' | 'noon' | 'evening' | 'morning';
+type Action = 'pending' | 'blocked' | 'srr' | 'welcome' | 'due' | 'status' | 'summary' | 'help' | 'noon' | 'evening' | 'morning';
 async function body(db: Pool, action: Action, at: Date) {
   const hint = 'Scrivi RIEPILOGO, SCADENZE o STATO. STOP disattiva gli avvisi.';
   if (action === 'welcome')
     return 'Sono Roberto, assistente AI di EWM. Avvisi attivati, fino a tre al giorno. ' + hint;
-  if (action === 'help') return 'Roberto · Per ora leggo solo comandi di testo. ' + hint;
+  if (action === 'help') return 'Roberto · Posso rispondere su gare, SRR, pratiche bloccate e bozze CRM. Da qui non eseguo modifiche. ' + hint;
   if (action === 'status') {
     const s = await whatsappStatus(db, null, at);
     return (
@@ -109,7 +109,13 @@ async function body(db: Pool, action: Action, at: Date) {
       hint
     );
   }
+  if (action === 'srr') {
+    const {rows:[r]}=await db.query('SELECT jsonb_array_length(results) AS done, finished FROM sales_srr WHERE id=1');
+    return 'Roberto · SRR Sicilia. Ambiti esaminati '+(r?.done ?? 0)+' su '+entities.length+'. '+(r?.finished?'Prima ricognizione conclusa. ':'')+'Il conteggio indica le ricerche svolte. Per le cariche confermate consulta il dossier governance in Agents.';
+  }
   const b = await briefing(db, at);
+  if (action === 'pending') return 'Roberto · Hai '+b.pending+' proposte da valutare e '+b.drafts+' bozze CRM aperte. Puoi decidere in EWM Agents.';
+  if (action === 'blocked') return 'Roberto · Ci sono '+b.blocked+' pratiche bloccate o con almeno tre tentativi. Mancano '+b.missing+' valutazioni finali.';
   if (action === 'noon' && !b.urgent) return;
   if (action === 'evening' && !b.pending && !b.drafts) return;
   if (action === 'noon' || action === 'due')
@@ -185,6 +191,7 @@ async function notify(
   const text = await body(db, action, at);
   if (!text || !(await reserve(db, peer, event, at))) return;
   let id: string | null = null;
+  let failure = "unconfirmed";
   try {
     const response = await send('https://graph.facebook.com/v27.0/' + cfg.senderId + '/messages', {
       method: 'POST',
@@ -198,6 +205,11 @@ async function notify(
         text: { body: text, preview_url: false },
       }),
     });
+    if (response.status === 401 || response.status === 403) failure = 'authorization';
+    else if (!response.ok) {
+      const code = (await response.json()).error?.code;
+      failure = code === 190 ? 'authorization' : response.status === 429 ? 'limited' : 'failed';
+    }
     if (response.ok)
       id = z
         .string()
@@ -208,7 +220,7 @@ async function notify(
   }
   await db.query('UPDATE roberto_wa_out SET state=$2,remote_id=$3 WHERE event_key=$1', [
     event,
-    id ? 'accepted' : 'unconfirmed',
+    id ? 'accepted' : failure,
     id,
   ]);
 }

@@ -156,7 +156,7 @@ office.get('/', async (_req, res) => {
       name:'Roberto · Manutenzione schede',
       checked:upkeep.last,
       next_run:(await db.query("SELECT upkeep_due FROM commercial_discovery WHERE id=1")).rows[0].upkeep_due,
-      result:upkeep.companies+' schede · '+upkeep.confirmed+' riscontri documentati · '+upkeep.hints+' corrispondenze CRM da confermare · '+upkeep.queued+' controlli in coda · '+upkeep.gaps+' lacune · '+upkeep.reused+' letture riutilizzate · '+upkeep.reclassified+' ricerche interne tolte dalle approvazioni · WhatsApp '+(whatsapp.halted?'sospeso':whatsapp.configured?'configurato':'da collegare')+' · '+whatsapp.used+'/'+whatsapp.limit+' invii impegnati'
+      result:upkeep.companies+' schede · '+upkeep.confirmed+' riscontri documentati · '+upkeep.hints+' corrispondenze CRM da confermare · '+upkeep.queued+' controlli in coda · '+upkeep.gaps+' lacune · '+upkeep.reused+' letture riutilizzate · '+upkeep.reclassified+' ricerche interne tolte dalle approvazioni · WhatsApp '+(whatsapp.halted?'sospeso':whatsapp.last_state==='authorization'?'verifica token e permessi':whatsapp.last_state==='limited'?'limite Meta raggiunto':['failed','unconfirmed'].includes(whatsapp.last_state)?'ultimo invio da verificare':whatsapp.configured?'configurato':'da collegare')+' · '+whatsapp.used+'/'+whatsapp.limit+' invii impegnati'
     }],
     awards: awards.rows,
     settings: settings.rows[0],
