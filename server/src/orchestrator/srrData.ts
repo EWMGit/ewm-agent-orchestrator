@@ -65,11 +65,12 @@ export const entities = [
   {
     name: 'Enna Provincia · ATO 6',
     ipa: 'srrep',
-    url: 'https://www.ennalive.it/srr-enna-riconfermato-il-consiglio-di-amministrazione-e-approvato-il-bilancio-2025/',
+    url: 'https://servizionline.hspromilaprod.hypersicapp.net/cmssrrennaprovincia/portale/trasparenza/trasparenzaamministrativadocs.aspx?CP=16&R=1',
     chair: 'Antonio Licciardo',
-    vice: 'Salvatore Messina',
-    board: 'Rosario Colianni',
-    note: 'Stampa sul rinnovo con approvazione del bilancio 2025. Cercare il verbale assembleare.',
+    vice: 'Rosario Colianni secondo la scheda ufficiale',
+    board: 'Salvatore Vincenzo Messina risulta fra i componenti riportati dalla stampa',
+    note: 'La scheda ufficiale di Colianni richiama il verbale del 19/03/2026. La stampa sul rinnovo attribuisce la vicepresidenza a Salvatore Messina. La discrepanza va chiarita consultando il verbale.',
+    secondaryUrl: 'https://www.ennalive.it/srr-enna-riconfermato-il-consiglio-di-amministrazione-e-approvato-il-bilancio-2025/',
   },
   {
     name: 'Messina Area Metropolitana',

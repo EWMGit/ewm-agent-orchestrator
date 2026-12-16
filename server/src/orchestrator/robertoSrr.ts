@@ -29,5 +29,6 @@ export function srrGovernanceAnswer(question: string, recentSrr: boolean) {
     'Altri consiglieri identificati: ' + (entity.board || 'da verificare'),
     entity.note,
     'Fonte: ' + entity.url,
+    ...('secondaryUrl' in entity && entity.secondaryUrl ? ['Stampa: ' + entity.secondaryUrl] : []),
   ].join('\n');
 }
