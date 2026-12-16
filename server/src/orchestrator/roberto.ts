@@ -108,6 +108,23 @@ export async function incoming(db: Pool, cfg: Config, m: Input, at = new Date(),
     recentSrr = consent.rows[0].recent_srr;
   }
   let customAnswer = start ? undefined : srrGovernanceAnswer(cmd ?? '', recentSrr);
+  const requestedHelp = /^(?:aiuto|help|comandi)[?!]*$/iu.test(cmd ?? '');
+  if (requestedHelp) {
+    customAnswer = [
+      'Roberto · Comandi WhatsApp',
+      'RIEPILOGO – aggiornamenti commerciali',
+      'SCADENZE – gare vicine alla scadenza',
+      'STATO – invii mensili',
+      'ATTIVA – attiva gli avvisi',
+      'STOP – disattiva gli avvisi',
+      'AIUTO – mostra questi comandi',
+      '',
+      'Puoi chiedere «Chi c’è nella SRR di Enna?».',
+      ...(knowledgeEnabled
+        ? ['Puoi anche scrivere «Cerca Acme nel CRM», «Quali follow-up sono scaduti?» o chiedere di un dossier per nome o codice.']
+        : []),
+    ].join('\n');
+  }
   const eventKey = 'reply-' + m.id;
   const question = m.type === 'text' ? m.text?.body.trim().slice(0, 1000) : undefined;
   const standard = /^(?:(?:roberto[, ]+)?(?:stato|riepilogo|scadenze)|(?:come siamo messi con le |stato |avanzamento )?srr(?: sicilia(?:ne)?)?)[?.!]*$/iu.test(cmd ?? '');
@@ -126,16 +143,16 @@ export async function incoming(db: Pool, cfg: Config, m: Input, at = new Date(),
     action = 'knowledge';
     remember = true;
   } else {
-    action = start ? 'welcome' : customAnswer ? 'srr' : await intent(cmd ?? '');
+    action = start ? 'welcome' : requestedHelp ? 'help' : customAnswer ? 'srr' : await intent(cmd ?? '');
     remember = !!(knowledgeEnabled && question && action === 'srr');
   }
-  const key = action === 'help' ? 'help-' + romeDate(at) : eventKey;
+  const key = action === 'help' && !requestedHelp ? 'help-' + romeDate(at) : eventKey;
   await notify(db, cfg, m.from, key, action, at, send, customAnswer, remember ? question : undefined);
 }
 
 type Action = 'knowledge' | 'pending' | 'blocked' | 'srr' | 'welcome' | 'due' | 'status' | 'summary' | 'help' | 'noon' | 'evening' | 'morning';
 async function body(db: Pool, action: Action, at: Date) {
-  const hint = 'Scrivi RIEPILOGO, SCADENZE o STATO. STOP disattiva gli avvisi.';
+  const hint = 'Scrivi AIUTO per vedere i comandi. STOP disattiva gli avvisi.';
   if (action === 'welcome')
     return 'Sono Roberto, assistente AI di EWM. Avvisi attivati, fino a tre al giorno. ' + hint;
   if (action === 'help') return 'Roberto · Posso rispondere su gare, SRR, pratiche bloccate e bozze CRM. Da qui non eseguo modifiche. ' + hint;
