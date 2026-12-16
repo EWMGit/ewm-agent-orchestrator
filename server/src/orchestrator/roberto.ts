@@ -1,3 +1,4 @@
+import { knowledgeAnswer } from './robertoKnowledge.js';
 import { srrGovernanceAnswer } from './robertoSrr.js';
 import { intent } from './robertoIntent.js';
 import { entities } from './srrData.js';
@@ -21,11 +22,13 @@ export const settings = z
       .min(1)
       .max(4)
       .refine((a) => new Set(a).size === a.length),
+    knowledgeRecipients: z.array(number).max(4).optional(),
     enableFreeOnly: z.literal(true),
     dedicatedUnbilledSender: z.literal(true),
     accountZone: z.literal('Europe/Rome'),
   })
-  .strict();
+  .strict()
+  .refine(cfg => (cfg.knowledgeRecipients ?? []).every(n => cfg.recipients.includes(n)));
 type Config = z.infer<typeof settings>;
 export function readWhatsApp() {
   try {
@@ -83,7 +86,12 @@ export async function incoming(db: Pool, cfg: Config, m: Input, at = new Date(),
     stopped_at=greatest(roberto_wa_chat.stopped_at,excluded.stopped_at)`,
     [peer, stamp, start, stop],
   );
-  if (stop || at.getTime() - stamp.getTime() > 15 * 60000) return;
+  const knowledgeEnabled = cfg.knowledgeRecipients?.includes(m.from);
+  if (stop) {
+    await db.query('DELETE FROM roberto_wa_turn WHERE peer=$1 AND sent_at <= $2', [peer, stamp]);
+    return;
+  }
+  if (at.getTime() - stamp.getTime() > 15 * 60000) return;
   let recentSrr = false;
   if (!start) {
     const consent = await db.query(
@@ -99,13 +107,33 @@ export async function incoming(db: Pool, cfg: Config, m: Input, at = new Date(),
     if (!consent.rowCount) return;
     recentSrr = consent.rows[0].recent_srr;
   }
-  const governance = start ? undefined : srrGovernanceAnswer(cmd ?? '', recentSrr);
-  const action = start ? 'welcome' : governance ? 'srr' : await intent(cmd ?? '');
-  const key = action === 'help' ? 'help-' + romeDate(at) : 'reply-' + m.id;
-  await notify(db, cfg, m.from, key, action, at, send, governance);
+  let customAnswer = start ? undefined : srrGovernanceAnswer(cmd ?? '', recentSrr);
+  const eventKey = 'reply-' + m.id;
+  const question = m.type === 'text' ? m.text?.body.trim().slice(0, 1000) : undefined;
+  const standard = /^(?:(?:roberto[, ]+)?(?:stato|riepilogo|scadenze)|(?:come siamo messi con le |stato |avanzamento )?srr(?: sicilia(?:ne)?)?)[?.!]*$/iu.test(cmd ?? '');
+  let action: Action;
+  let remember = false;
+  if (!start && question && knowledgeEnabled && !standard && !customAnswer) {
+    const event = digest(cfg, peer + '|' + eventKey);
+    if ((await db.query('SELECT 1 FROM roberto_wa_out WHERE event_key=$1', [event])).rowCount) return;
+    const previous = await db.query(
+      `SELECT question, left(answer,360) AS answer FROM roberto_wa_turn
+       WHERE peer=$1 AND sent_at>$2::timestamptz-interval '30 minutes'
+         AND sent_at<=$2 AND event_key<>$3
+       ORDER BY sent_at DESC,event_key LIMIT 5`, [peer,at,event],
+    );
+    customAnswer = await knowledgeAnswer(db, question, previous.rows.reverse(), at);
+    action = 'knowledge';
+    remember = true;
+  } else {
+    action = start ? 'welcome' : customAnswer ? 'srr' : await intent(cmd ?? '');
+    remember = !!(knowledgeEnabled && question && action === 'srr');
+  }
+  const key = action === 'help' ? 'help-' + romeDate(at) : eventKey;
+  await notify(db, cfg, m.from, key, action, at, send, customAnswer, remember ? question : undefined);
 }
 
-type Action = 'pending' | 'blocked' | 'srr' | 'welcome' | 'due' | 'status' | 'summary' | 'help' | 'noon' | 'evening' | 'morning';
+type Action = 'knowledge' | 'pending' | 'blocked' | 'srr' | 'welcome' | 'due' | 'status' | 'summary' | 'help' | 'noon' | 'evening' | 'morning';
 async function body(db: Pool, action: Action, at: Date) {
   const hint = 'Scrivi RIEPILOGO, SCADENZE o STATO. STOP disattiva gli avvisi.';
   if (action === 'welcome')
@@ -197,12 +225,13 @@ async function notify(
   action: Action,
   at: Date,
   send: typeof fetch,
-  governance?: string,
+  customAnswer?: string,
+  rememberQuestion?: string,
 ) {
   if (!cfg.recipients.includes(to)) return;
   const peer = digest(cfg, to),
     event = digest(cfg, peer + '|' + key);
-  const text = governance ?? await body(db, action, at);
+  const text = (customAnswer ?? await body(db, action, at))?.slice(0, 1800);
   if (!text || !(await reserve(db, peer, event, at, action === 'srr' ? 'srr' : null))) return;
   let id: string | null = null;
   let failure = "unconfirmed";
@@ -237,8 +266,19 @@ async function notify(
     id ? 'accepted' : failure,
     id,
   ]);
+  if (id && rememberQuestion) {
+    await db.query(
+      `INSERT INTO roberto_wa_turn(event_key,peer,sent_at,question,answer)
+       SELECT $1,peer,$3,$4,$5 FROM roberto_wa_chat
+       WHERE peer=$2 AND consent_at IS NOT NULL AND consent_at<=$3
+         AND (stopped_at IS NULL OR consent_at>stopped_at)
+       ON CONFLICT DO NOTHING`,
+      [event,peer,at,rememberQuestion,text],
+    );
+  }
 }
 export async function scheduled(db: Pool, cfg: Config, at = new Date(), send = fetch) {
+  await db.query("DELETE FROM roberto_wa_turn WHERE sent_at <= $1::timestamptz - interval '30 minutes'", [at]);
   const hour = new Intl.DateTimeFormat('it-IT', {
     timeZone: 'Europe/Rome',
     hour: '2-digit',

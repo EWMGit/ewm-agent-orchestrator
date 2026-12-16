@@ -51,6 +51,7 @@ test(
         await readFile(new URL('../db/migrations/021_roberto_whatsapp.sql', import.meta.url), 'utf8'),
       );
       await db.query(await readFile(new URL('../db/migrations/023_roberto_whatsapp_topic.sql', import.meta.url), 'utf8'));
+      await db.query(await readFile(new URL('../db/migrations/024_roberto_conversation.sql', import.meta.url), 'utf8'));
       const at = new Date('2026-12-15T07:30:00Z');
       const msg = (from: string, id: string, body = 'ATTIVA', when = at) => ({
         from,

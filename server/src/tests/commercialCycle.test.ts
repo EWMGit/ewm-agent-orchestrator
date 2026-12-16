@@ -62,6 +62,24 @@ test('coda commerciale su database isolato', { skip: !process.env.COMMERCIAL_TES
       await ask('srr-where','E ad Enna?',new Date(+studyTime+5000));
       assert.match(texts.at(-1) ?? '',/Antonio Licciardo/);
       assert.match(texts.at(-1) ?? '',/https:\/\/www.ennalive.it/);
+      const knowledge = {...wa,knowledgeRecipients:[from]};
+      await db.query("INSERT INTO sales_notices(code,buyer,title,description,published,deadline,link) VALUES ('DOSS-42','Comune Prova','Dossier Quarzo','Specifiche verificate','2026-12-01','2026-12-15','https://example.org/dossier')");
+      const askKnowledge = (id: string, text: string, offset: number) => {
+        const time = new Date(+studyTime + offset);
+        return incoming(db,knowledge,{from,id,type:'text',text:{body:text},timestamp:String(+time/1000)},time,send);
+      };
+      await askKnowledge('knowledge-1','Cosa sai del dossier Quarzo?',10000);
+      assert.match(texts.at(-1) ?? '',/Dossier Quarzo/);
+      await askKnowledge('knowledge-2','E di lui cosa sappiamo?',12000);
+      assert.match(texts.at(-1) ?? '',/Specifiche verificate/);
+      assert.equal((await db.query('SELECT 1 FROM roberto_wa_turn')).rowCount,2);
+      const before = texts.length;
+      await askKnowledge('knowledge-2','E di lui cosa sappiamo?',12000);
+      assert.equal(texts.length,before);
+      await askKnowledge('knowledge-stop','STOP',14000);
+      assert.equal((await db.query('SELECT 1 FROM roberto_wa_turn')).rowCount,0);
+      await db.query("DELETE FROM sales_notices WHERE code='DOSS-42'");
+
 
     }
     const {syntheticResults} = await import('../orchestrator/modelTest.js');

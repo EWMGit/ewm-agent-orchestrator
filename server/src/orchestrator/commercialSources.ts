@@ -169,3 +169,17 @@ export async function contactHistory(id:string) {
     return {...card,timeline};
   } catch {return {...card,timeline:null};}
 }
+
+// Search the approved CRM view without loading contact details into the lookup.
+export async function searchContactNames(terms: string[]) {
+  const { rows } = await crmPool().query<{id:string; title:string; company:string; status:string; score:number}>(
+    `SELECT id,title,company,status,score FROM (
+       SELECT id,title,company,status,
+         (SELECT count(*)::int FROM unnest($1::text[]) term
+          WHERE strpos(lower(concat_ws(' ',title,company)),term)>0) AS score
+       FROM ewm_commercial.contacts
+     ) matches WHERE score>0 ORDER BY score DESC,title,id LIMIT 6`,
+    [terms],
+  );
+  return rows;
+}
