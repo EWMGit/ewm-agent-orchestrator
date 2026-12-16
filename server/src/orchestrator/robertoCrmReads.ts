@@ -1,0 +1,45 @@
+import { z } from 'zod';
+import { checkCrmRead, contactHistory, dueContacts, searchContactNames } from './commercialSources.js';
+import { crmPriorities } from './robertoCrmPriorities.js';
+import { romeDate } from './romeDate.js';
+
+export const crmReadRequest = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('contacts'), terms: z.array(z.string().trim().min(2).max(100)).min(1).max(9) }).strict(),
+  z.object({ action: z.literal('history'), id: z.string().uuid() }).strict(),
+  z.object({ action: z.literal('deadlines') }).strict(),
+  z.object({ action: z.literal('priorities') }).strict(),
+]);
+
+type Request = z.input<typeof crmReadRequest>;
+type Contacts = Awaited<ReturnType<typeof searchContactNames>>;
+type History = Omit<NonNullable<Awaited<ReturnType<typeof contactHistory>>>, 'email'> | null;
+export function readCrm(request: Extract<Request,{action:'contacts'}>, at?: Date): Promise<Contacts>;
+export function readCrm(request: Extract<Request,{action:'history'}>, at?: Date): Promise<History>;
+export function readCrm(request: Extract<Request,{action:'deadlines'}>, at?: Date): ReturnType<typeof dueContacts>;
+export function readCrm(request: Extract<Request,{action:'priorities'}>, at?: Date): Promise<string>;
+export async function readCrm(request: z.input<typeof crmReadRequest>, at = new Date()) {
+  const query = crmReadRequest.parse(request);
+  switch (query.action) {
+    case 'contacts':
+      if (!await checkCrmRead()) return [];
+      return searchContactNames(query.terms);
+    case 'history': {
+      const row = await contactHistory(query.id);
+      if (!row) return null;
+      const { title, company, status, relationship, timeline } = row;
+      return { title, company, status, relationship, timeline };
+    }
+    case 'deadlines':
+      return dueContacts(romeDate(at));
+    case 'priorities':
+      return crmPriorities();
+  }
+}
+
+const crm = /\b(?:crm|follow[ -]?up)\b/iu;
+
+export function asksForCrmDeadlines(question: string) {
+  return crm.test(question)
+    && /\b(?:scadenz\w*|scadut\w*|in ritardo|arretrat\w*)\b/iu.test(question)
+    && /\b(?:quant\w*|riepilogo|conteggio|totale)\b/iu.test(question);
+}

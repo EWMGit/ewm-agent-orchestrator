@@ -1,4 +1,4 @@
-import { asksForCrmPriorities, crmPriorities } from './robertoCrmPriorities.js';
+import { asksForCrmPriorities } from './robertoCrmPriorities.js';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { getConfig } from '../config.js';
@@ -6,7 +6,7 @@ import { ollamaClient } from '../llm/ollamaClient.js';
 import { modelBlocked } from '../llm/power.js';
 import { lmStatus } from '../llm/priority.js';
 import { briefing } from './briefing.js';
-import { checkCrmRead, contactHistory, searchContactNames } from './commercialSources.js';
+import { asksForCrmDeadlines, readCrm } from './robertoCrmReads.js';
 import { selectProducts } from './products.js';
 import { srrGovernanceAnswer } from './robertoSrr.js';
 
@@ -25,8 +25,8 @@ function deadline<T>(task: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 
 async function crmEvidence(terms: string[], question: string): Promise<Evidence[]> {
-  if (!terms.length || !(await checkCrmRead())) return [];
-  const matches = await searchContactNames(terms);
+  if (!terms.length) return [];
+  const matches = await readCrm({action:'contacts',terms:terms.filter(term => term.length <= 100)});
   if (!matches.length) return [];
   const best = matches.filter(row => row.score === matches[0].score);
   if (best.length > 1 || !/\b(chi|rapport\w*|ultim\w*|contatt\w*|seguit\w*|attivit\w*|fatt\w*|appuntament\w*|task|quando|storico|sappiamo|cliente)\b/iu.test(question)) {
@@ -35,7 +35,7 @@ async function crmEvidence(terms: string[], question: string): Promise<Evidence[
       detail: [short(row.company), short(row.status)].filter(Boolean).join(' · ') || 'Contatto presente nel CRM.',
     }));
   }
-  const record = await contactHistory(best[0].id);
+  const record = await readCrm({action:'history',id:best[0].id});
   if (!record) return [];
   const relation = record.relationship;
   const lines = [
@@ -110,8 +110,14 @@ async function synthesize(question: string, context: Turn[], evidence: Evidence[
 export async function knowledgeAnswer(db: Pool, question: string, context: Turn[], at: Date) {
   if (/^(?:roberto[, ]+)?(?:invia(?:gli|le)?|manda(?:gli|le)?|contatta|cancella|elimina|modifica|approva|aggiorna|crea|assegna)\b/iu.test(question))
     return 'Qui posso cercare informazioni e aiutarti a preparare una modifica. Per confermarla, usa EWM Agents.';
+  if (asksForCrmDeadlines(question)) {
+    const due = await deadline(readCrm({action:'deadlines'},at), 7500, null);
+    return due
+      ? `Eco CRM · Contatti con follow-up aperti: ${due.contacts}. Prima scadenza già passata: ${due.overdue}. Prima scadenza oggi: ${due.today}. Senza scadenza registrata: ${due.undated}.`
+      : 'Le scadenze di Eco CRM sono temporaneamente indisponibili.';
+  }
   if (asksForCrmPriorities(question))
-    return deadline(crmPriorities(), 7500, 'Eco CRM non ha risposto in tempo. Riprova tra poco.');
+    return deadline(readCrm({action:'priorities'}), 7500, 'Eco CRM non ha risposto in tempo. Riprova tra poco.');
   const prior = context.at(-1);
   const recent = prior?.question ?? '';
   const previousSubject = [...context].reverse().map(turn => turn.question)
