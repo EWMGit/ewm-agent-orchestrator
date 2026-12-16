@@ -184,3 +184,26 @@ export async function searchContactNames(terms: string[]) {
   );
   return rows;
 }
+
+export async function readTaskBoard(day: string) {
+  if (!(await checkCrmRead())) return null;
+  const db = crmPool();
+  const access = await db.query(
+    `SELECT has_table_privilege(current_user,to_regclass('ewm_commercial.open_tasks'),'SELECT')
+      AND NOT has_table_privilege(current_user,to_regclass('ewm_commercial.open_tasks'),'INSERT,UPDATE,DELETE') AS allowed`,
+  );
+  if (!access.rows[0]?.allowed) return null;
+  const { rows } = await db.query<{ title: string; due: string; section: 'today' | 'overdue'; total: number }>(
+    `WITH grouped AS (
+      SELECT id,title,due,CASE WHEN due=$1::date THEN 'today' ELSE 'overdue' END AS section
+      FROM ewm_commercial.open_tasks WHERE due <= $1::date
+    ), ranked AS (
+      SELECT *, count(*) OVER (PARTITION BY section)::int AS total,
+        row_number() OVER (PARTITION BY section ORDER BY due,title,id) AS position
+      FROM grouped
+    )
+    SELECT title,due::text,section,total FROM ranked WHERE position<=15 ORDER BY section,position`,
+    [day],
+  );
+  return rows;
+}

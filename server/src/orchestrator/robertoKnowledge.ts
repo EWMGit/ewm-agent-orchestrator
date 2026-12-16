@@ -116,8 +116,29 @@ export async function knowledgeAnswer(db: Pool, question: string, context: Turn[
       ? `Eco CRM · Contatti con follow-up aperti: ${due.contacts}. Prima scadenza già passata: ${due.overdue}. Prima scadenza oggi: ${due.today}. Senza scadenza registrata: ${due.undated}.`
       : 'Le scadenze di Eco CRM sono temporaneamente indisponibili.';
   }
-  if (asksForTodayTasks(question))
-    return deadline(readCrm({action:'priorities',today:true},at), 7500, 'Eco CRM non ha risposto in tempo. Riprova tra poco.');
+  if (asksForTodayTasks(question)) {
+    const tasks = await deadline(readCrm({action:'taskBoard'},at), 7500, null);
+    if (!tasks) return 'La lista Task di Eco CRM non è disponibile. Puoi consultarla su https://crm.ewm.ct.it/.';
+    if (!tasks.length) return 'Eco CRM · Nessuna task aperta per oggi o in ritardo.';
+    const sections = (['today','overdue'] as const).map(section => {
+      const rows = tasks.filter(task => task.section === section);
+      const total = rows[0]?.total ?? 0;
+      const title = section === 'today' ? 'Oggi' : 'In ritardo';
+      return { title, total, rows };
+    });
+    const output = ['Eco CRM · Task aperte', sections.map(({title,total}) => title + ' (' + total + ')').join(' · ')];
+    for (const {title,total,rows} of sections) {
+      if (!total) continue;
+      output.push('', title);
+      for (const task of rows) {
+        const label = '• ' + short(task.title,180) + (title === 'In ritardo' ? ' · ' + task.due.split('-').reverse().join('/') : '');
+        if (output.join('\n').length + label.length > 1500) break;
+        output.push(label);
+      }
+    }
+    output.push('', 'Lista completa · https://crm.ewm.ct.it/');
+    return output.join('\n');
+  }
   if (asksForCrmPriorities(question))
     return deadline(readCrm({action:'priorities'}), 7500, 'Eco CRM non ha risposto in tempo. Riprova tra poco.');
   const prior = context.at(-1);

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { checkCrmRead, contactHistory, dueContacts, searchContactNames } from './commercialSources.js';
+import { checkCrmRead, contactHistory, dueContacts, readTaskBoard, searchContactNames } from './commercialSources.js';
 import { crmPriorities } from './robertoCrmPriorities.js';
 import { romeDate } from './romeDate.js';
 
@@ -7,6 +7,7 @@ export const crmReadRequest = z.discriminatedUnion('action', [
   z.object({ action: z.literal('contacts'), terms: z.array(z.string().trim().min(2).max(100)).min(1).max(9) }).strict(),
   z.object({ action: z.literal('history'), id: z.string().uuid() }).strict(),
   z.object({ action: z.literal('deadlines') }).strict(),
+  z.object({ action: z.literal('taskBoard') }).strict(),
   z.object({ action: z.literal('priorities'), today: z.boolean().optional() }).strict(),
 ]);
 
@@ -17,6 +18,7 @@ export function readCrm(request: Extract<Request,{action:'contacts'}>, at?: Date
 export function readCrm(request: Extract<Request,{action:'history'}>, at?: Date): Promise<History>;
 export function readCrm(request: Extract<Request,{action:'deadlines'}>, at?: Date): ReturnType<typeof dueContacts>;
 export function readCrm(request: Extract<Request,{action:'priorities'}>, at?: Date): Promise<string>;
+export function readCrm(request: Extract<Request,{action:'taskBoard'}>, at?: Date): ReturnType<typeof readTaskBoard>;
 export async function readCrm(request: z.input<typeof crmReadRequest>, at = new Date()) {
   const query = crmReadRequest.parse(request);
   switch (query.action) {
@@ -29,6 +31,8 @@ export async function readCrm(request: z.input<typeof crmReadRequest>, at = new 
       const { title, company, status, relationship, timeline } = row;
       return { title, company, status, relationship, timeline };
     }
+    case 'taskBoard':
+      return readTaskBoard(romeDate(at));
     case 'deadlines':
       return dueContacts(romeDate(at));
     case 'priorities':
